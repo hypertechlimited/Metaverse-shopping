@@ -168,3 +168,50 @@ try/catch, never the only feedback channel.
 5. Haptic tick fires on add-to-jhola and checkout; silent no-op where unsupported.
 6. Money-path touch targets ≥ 56 px (§7 table verified in golden screenshots).
 7. Golden trio green: reticle-hover, touch tap-inspect, pinch.
+
+## 10. As-built (2026-11-28, T1–T10 complete)
+
+- `src/engine/haptics.js` — `HAPTICS { tick: 10, confirm: [15,30,15] }` +
+  `haptic(navigatorLike, pattern)`; capability check, try/catch, boolean result.
+- `src/ui/reticle.js` — `RETICLE { sizePx 6, ringSizePx 22, hitGraceDeg 2,
+  cameraMoveEpsilon 0.01, cameraTurnDegEpsilon 1 }`; pure `reticleHitStable()`
+  hysteresis; `createReticle(host)` → `setVisible/setHit/isVisible/dispose`;
+  `#reticle` DOM dot, gold ring via `.is-hit`, `pointer-events: none`, `aria-hidden`.
+- `src/engine/gestures.js` — `PINCH { minSpanPx 24 }`; pure `pinchRadius()`
+  (unclamped — clamped at the call site through `clampOrbitRadius`);
+  `createPinchZoom(element, { getRadius, onZoom })` with a 2-entry pointer map,
+  `setPointerCapture`, zero mutation on `pointercancel`, `isPinching()` gate for drag.
+- `src/ui/bottomSheet.js` — native `<dialog>` non-modal `show()`, fed by the same
+  line assembly as `hoverTip` (`sheetMeta`); 56 px close button; Esc via document
+  keydown; `onClose` fires only from explicit close; `overscroll-behavior: contain`.
+- `src/ui/hoverTip.js` — `anchor: 'pointer' | 'center'` mode; `position()` no-ops in
+  center mode (CSS-anchored above the reticle via `.hover-tip-anchored`).
+- `src/engine/player.js` — `setPath(points, onArrive?)`; arrival callback fires exactly
+  once at the final waypoint; `cancelPath()` (any manual input, `stepTurn`, `clearPath`,
+  second `setPath`) drops the pending callback.
+- `src/main.js` — ray-source table (coarse pointer or canvas-drag → camera-center ray
+  with reticle; else pointer ray with following tooltip); hover resolved only when the
+  pointer or camera moved (position epsilon + chord-degree turn check); `PICK
+  { maxDistance 4, tapDistance 24, inspectReach 2.2, standOffset 0.9, occlusionSlack
+  0.05 }` — hover stays capped at 4 m (D2), coarse taps pick to 24 m with Box3
+  sightline occlusion built from `OBSTACLES` so taps cannot resolve through gondolas or
+  walls; tap-to-inspect: product beyond 2.2 m → nav-grid path to a 0.9 m stand point →
+  inspector opens on arrival, cancelled by any movement input; `COARSE_TRAVEL_PX 12`
+  tap slop; haptic tick on add, confirm pattern on checkout; everything disposed in
+  `releaseControls`.
+- `src/ui/styles.css` — `#reticle` block; `.hover-tip-anchored`; `.bottom-sheet` block
+  with native-dialog reset; `touch-action: manipulation` on all buttons; preset buttons
+  44 → 56 px; sheet animation disabled under reduced motion.
+- **Mobile HUD fix (found by the golden run):** at ≤ 640 px the wrapped preset bar
+  collided with the joystick/d-pad and then floated over the shelf-tap band —
+  tap-to-inspect physically could not reach mid-screen products. Presets are now a
+  horizontally scrollable chip row pinned top-left (max-width leaves the jhola clear);
+  DOM-rect + vision verified: no HUD overlap, shelf band clear.
+- Measured: draw calls DPR-1 steady state unchanged from M6 (budget 88; M8 adds zero —
+  DOM only), payload unchanged, tsc clean, vitest **400/400**, all 3 new reticle goldens
+  green, full suite run shows **no M8 regressions** (the only failures are 4
+  sandbox-environment flakes that reproduce identically on pristine `main`:
+  headless-browser crashes and a toast-timing race in `enter.spec`).
+- Vision review: desktop drag shows the reticle with gold ring on 'Red lentils'; mobile
+  tap-to-inspect opens the inspector card with legible नुन / Iodized salt / रू 25 / stock
+  / Add-to-jhola; pinch screenshot renders clean with legible landing HUD.

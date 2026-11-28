@@ -174,3 +174,87 @@ describe('player sync & look', () => {
     expect(() => createPlayer({ position: /** @type {[number, number, number]} */ (/** @type {unknown} */ ([0, 0])), yaw: 0, boxes: /** @type {any} */ ([]), street: STREET })).toThrow();
   });
 });
+
+describe('walk-to arrival callback (M8 tap-to-inspect)', () => {
+  it('fires onArrive exactly once when the final waypoint is reached', () => {
+    const player = spawn();
+    /** @type {number} */
+    let arrivals = 0;
+    player.setPath([[5, 4], [5, 3]], () => {
+      arrivals++;
+    });
+    expect(player.hasPath()).toBe(true);
+    for (let step = 0; step < 6; step++) player.update(0.25);
+    expect(arrivals).toBe(1);
+    expect(player.hasPath()).toBe(false);
+  });
+
+  it('does not fire when the walker stops short', () => {
+    const player = spawn();
+    /** @type {number} */
+    let arrivals = 0;
+    player.setPath([[5, 4], [5, 3]], () => {
+      arrivals++;
+    });
+    player.update(0.1);
+    expect(arrivals).toBe(0);
+  });
+
+  it('movement input cancels the pending arrival', () => {
+    const player = spawn();
+    /** @type {number} */
+    let arrivals = 0;
+    player.setPath([[5, 4]], () => {
+      arrivals++;
+    });
+    player.setMoveInput(1, 0);
+    for (let step = 0; step < 6; step++) player.update(0.25);
+    expect(arrivals).toBe(0);
+  });
+
+  it('step-turn cancels the pending arrival', () => {
+    const player = spawn();
+    /** @type {number} */
+    let arrivals = 0;
+    player.setPath([[5, 4]], () => {
+      arrivals++;
+    });
+    player.stepTurn(0.5);
+    for (let step = 0; step < 6; step++) player.update(0.25);
+    expect(arrivals).toBe(0);
+  });
+
+  it('clearPath cancels the pending arrival', () => {
+    const player = spawn();
+    /** @type {number} */
+    let arrivals = 0;
+    player.setPath([[5, 4]], () => {
+      arrivals++;
+    });
+    player.clearPath();
+    for (let step = 0; step < 6; step++) player.update(0.25);
+    expect(arrivals).toBe(0);
+  });
+
+  it('a second setPath replaces the pending arrival', () => {
+    const player = spawn();
+    /** @type {string[]} */
+    const arrivals = [];
+    player.setPath([[5, 4]], () => arrivals.push('first'));
+    player.setPath([[5, 3.5]], () => arrivals.push('second'));
+    for (let step = 0; step < 6; step++) player.update(0.25);
+    expect(arrivals).toEqual(['second']);
+  });
+
+  it('rejects a non-function onArrive (programmer error)', () => {
+    const player = spawn();
+    expect(() => player.setPath([[5, 4]], /** @type {any} */ ('arrive'))).toThrow();
+  });
+
+  it('setPath without onArrive keeps the existing signature working', () => {
+    const player = spawn();
+    player.setPath([[5, 4]]);
+    for (let step = 0; step < 6; step++) player.update(0.25);
+    expect(player.getZ()).toBeCloseTo(4, 2);
+  });
+});

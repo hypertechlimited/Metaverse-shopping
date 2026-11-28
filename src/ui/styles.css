@@ -29,6 +29,8 @@
 
 * { box-sizing: border-box; }
 
+button { touch-action: manipulation; }
+
 html, body {
   margin: 0;
   padding: 0;
@@ -872,6 +874,36 @@ body[data-mode="landing"] .hud-commerce { display: none; }
 
 /* --- M4 interaction: hover tip, preset bar, explore d-pad --- */
 
+.reticle {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 25;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: rgba(245, 239, 230, 0.92);
+  box-shadow: 0 0 0 1px rgba(20, 12, 8, 0.6);
+  pointer-events: none;
+}
+
+.reticle::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 2px solid var(--gold);
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity var(--micro-ease), transform var(--micro-ease);
+}
+
+.reticle.is-hit::after { opacity: 1; transform: scale(1); }
+
+body[data-mode="landing"] .reticle,
+body[data-mode="transition"] .reticle { display: none; }
+
 .hover-tip {
   position: fixed;
   z-index: 30;
@@ -885,6 +917,87 @@ body[data-mode="landing"] .hud-commerce { display: none; }
 }
 
 .hover-tip[hidden] { display: none; }
+
+.hover-tip-anchored {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, calc(-100% - 28px));
+}
+
+/* --- M8 mobile touch: bottom sheet --- */
+
+.bottom-sheet {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  margin: 0;
+  width: min(100%, 480px);
+  padding: 14px 60px 16px 16px;
+  border: none;
+  border-radius: 16px 16px 0 0;
+  background: rgba(20, 12, 8, 0.92);
+  box-shadow: var(--shadow-layered), inset 0 1px 0 rgba(251, 191, 36, 0.3);
+  color: var(--parchment);
+  overscroll-behavior: contain;
+}
+
+.bottom-sheet::backdrop { background: transparent; }
+
+.bottom-sheet[open] { animation: sheet-rise 0.24s ease-out both; }
+
+@keyframes sheet-rise {
+  from { transform: translate(-50%, 100%); }
+  to { transform: translate(-50%, 0); }
+}
+
+.bottom-sheet-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 0 16px 0 0;
+  background: transparent;
+  color: var(--parchment-dim);
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bottom-sheet-close:active { color: var(--parchment); }
+.bottom-sheet-close:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px; }
+
+.bottom-sheet-np {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.bottom-sheet-en {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--parchment);
+}
+
+.bottom-sheet-meta {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--parchment-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bottom-sheet[open] { animation: none; }
+  .reticle::after { transition: none; }
+}
 
 .hover-tip-np {
   margin: 0;
@@ -931,7 +1044,7 @@ body[data-mode="landing"] .preset-bar { display: none; }
   font-size: 14px;
   line-height: 1;
   padding: 10px 14px;
-  min-height: 44px;
+  min-height: 56px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background var(--micro-ease), transform var(--micro-ease);
@@ -945,8 +1058,19 @@ body[data-mode="landing"] .preset-bar { display: none; }
 .preset-tour[aria-pressed="true"] { background: rgba(153, 27, 27, 0.75); color: var(--parchment); }
 
 @media (max-width: 640px) {
-  .preset-bar { max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center; }
-  .preset-btn { padding: 10px 10px; }
+  .preset-bar {
+    top: 12px;
+    left: 12px;
+    bottom: auto;
+    transform: none;
+    max-width: calc(100vw - 160px);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .preset-bar::-webkit-scrollbar { display: none; }
+  .preset-btn { padding: 10px 10px; flex: 0 0 auto; }
 }
 
 /* --- M5 hardening: debug HUD (?debug=1) --- */

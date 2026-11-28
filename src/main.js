@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createTimestep } from './engine/loop.js';
 import { createPointerGuard, createDragStream, observeResize, createKeyAxis } from './engine/input.js';
+import { createPinchZoom } from './engine/gestures.js';
+import { haptic, HAPTICS } from './engine/haptics.js';
 import { createPostChain } from './engine/post.js';
 import { createStorage } from './engine/storage.js';
 import { createStore } from './engine/store.js';
@@ -43,6 +45,8 @@ import { createDebugHud } from './ui/debugHud.js';
 import { createCatalogDrawer } from './ui/catalogDrawer.js';
 import { createInspector } from './ui/inspector.js';
 import { createHoverTip, tipLines } from './ui/hoverTip.js';
+import { createReticle, reticleHitStable, RETICLE } from './ui/reticle.js';
+import { createBottomSheet } from './ui/bottomSheet.js';
 import { createPresetBar } from './ui/presetBar.js';
 import { createJoystick } from './ui/joystick.js';
 
@@ -141,6 +145,15 @@ function seedStockMap(raw) {
   }
   return stockMap;
 }
+
+const PICK = {
+  maxDistance: 4,
+  tapDistance: 24,
+  inspectReach: 2.2,
+  standOffset: 0.9,
+  occlusionSlack: 0.05,
+};
+const COARSE_TRAVEL_PX = 12;
 
 function boot() {
   const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('scene'));
@@ -247,7 +260,8 @@ function boot() {
     reducedMotion,
   });
 
-  const guard = createPointerGuard(canvas);
+  const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+  const guard = createPointerGuard(canvas, { maxTravelPx: coarsePointer ? COARSE_TRAVEL_PX : undefined });
 
   const highlight = new THREE.BoxHelper(products.proxies[0], 0xfbbf24);
   highlight.visible = false;
@@ -256,14 +270,34 @@ function boot() {
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   const lookDir = new THREE.Vector3();
+  const scratchVec = new THREE.Vector3();
+  const occluderBoxes = OBSTACLES.map((box) => {
+    const height = box.name.includes('Wall') ? SHELL.wallHeight : SHELL.propHeight;
+    return new THREE.Box3(
+      new THREE.Vector3(box.minX, 0, box.minZ),
+      new THREE.Vector3(box.maxX, height, box.maxZ),
+    );
+  });
   const pointerClient = { x: 0, y: 0 };
   let pointerDirty = false;
   let hoveredProductId = /** @type {string | null} */ (null);
   let hoveredNpcId = /** @type {string | null} */ (null);
   let player = /** @type {ReturnType<typeof createPlayer> | null} */ (null);
   let disposeExploreControls = /** @type {(() => void) | null} */ (null);
+  let canvasPointerDown = false;
+  let reticleHadHit = false;
+  let hitDirX = 0;
+  let hitDirZ = 0;
+  let lastHoverCamX = Number.NaN;
+  let lastHoverCamY = Number.NaN;
+  let lastHoverCamZ = Number.NaN;
+  let lastHoverDirX = Number.NaN;
+  let lastHoverDirZ = Number.NaN;
+  let wasWalking = false;
 
   const hoverTip = createHoverTip(body);
+  const reticle = createReticle(body);
+  const bottomSheet = createBottomSheet(body);
   const tour = createTour(CAMERA_PRESETS.map((preset) => preset.name));
 
   const clearHover = () => {
@@ -271,6 +305,9 @@ function boot() {
     hoveredNpcId = null;
     highlight.visible = false;
     hoverTip.hide();
+    bottomSheet.hide();
+    reticle.setHit(false);
+    reticleHadHit = false;
   };
 
   const proxyFor = (/** @type {string} */ id) => {
@@ -278,25 +315,100 @@ function boot() {
     return proxy ?? null;
   };
 
-  /** @param {number} clientX @param {number} clientY @returns {{ type: 'product' | 'npc', id: string } | null} */
-  function pickAt(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
-    raycaster.setFromCamera(pointerNdc, camera);
+  /**
+   * True when an obstacle box crosses the current ray closer than the pick hit,
+   * so extended-range taps cannot resolve through gondolas or walls.
+   * @param {number} hitDistance
+   */
+  function sightlineBlocked(hitDistance) {
+    for (const box of occluderBoxes) {
+      const point = raycaster.ray.intersectBox(box, scratchVec);
+      if (point && point.distanceTo(raycaster.ray.origin) < hitDistance - PICK.occlusionSlack) return true;
+    }
+    return false;
+  }
+
+  /** @param {number} [maxDistance] @returns {{ type: 'product' | 'npc', id: string } | null} */
+  function pickRay(maxDistance = PICK.maxDistance) {
+    raycaster.far = maxDistance;
     const productHit = raycaster.intersectObjects(products.proxies, false)[0];
-    if (productHit) return { type: 'product', id: /** @type {string} */ (productHit.object.userData.product) };
+    if (productHit) {
+      if (maxDistance > PICK.maxDistance && sightlineBlocked(productHit.distance)) return null;
+      return { type: 'product', id: /** @type {string} */ (productHit.object.userData.product) };
+    }
     const npcHit = raycaster.intersectObjects(npcs.npcs.map((npc) => npc.proxy), false)[0];
-    if (npcHit) return { type: 'npc', id: /** @type {string} */ (npcHit.object.userData.npcId) };
+    if (npcHit) {
+      if (maxDistance > PICK.maxDistance && sightlineBlocked(npcHit.distance)) return null;
+      return { type: 'npc', id: /** @type {string} */ (npcHit.object.userData.npcId) };
+    }
     return null;
   }
 
-  function applyHover() {
-    if (store.get().mode !== 'explore' || inspector) {
-      clearHover();
+  /** @param {number} clientX @param {number} clientY @param {number} [maxDistance] @returns {{ type: 'product' | 'npc', id: string } | null} */
+  function pickAt(clientX, clientY, maxDistance = PICK.maxDistance) {
+    const rect = canvas.getBoundingClientRect();
+    pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointerNdc, camera);
+    return pickRay(maxDistance);
+  }
+
+  /** @returns {{ type: 'product' | 'npc', id: string } | null} */
+  function pickCenter() {
+    pointerNdc.set(0, 0);
+    raycaster.setFromCamera(pointerNdc, camera);
+    return pickRay();
+  }
+
+  const turnDegSince = (/** @type {number} */ dirX, /** @type {number} */ dirZ) =>
+    Math.hypot(lookDir.x - dirX, lookDir.z - dirZ) * (180 / Math.PI);
+
+  /**
+   * @param {{ titleNp: string, titleEn: string, price: string, stock: string }} lines
+   * @param {boolean} useCenter
+   * @param {boolean} cameraMoved
+   */
+  const showLines = (lines, useCenter, cameraMoved) => {
+    if (coarsePointer) {
+      hoverTip.hide();
+      if (useCenter && !cameraMoved) bottomSheet.show(lines);
+      else bottomSheet.hide();
       return;
     }
-    const hit = pickAt(pointerClient.x, pointerClient.y);
-    if (!hit) {
+    hoverTip.show(
+      lines,
+      useCenter ? window.innerWidth / 2 : pointerClient.x,
+      useCenter ? window.innerHeight / 2 : pointerClient.y,
+    );
+  };
+
+  /** @param {boolean} cameraMoved */
+  function applyHover(cameraMoved) {
+    if (store.get().mode !== 'explore' || inspector) {
+      clearHover();
+      reticle.setVisible(false);
+      return;
+    }
+    const useCenter = coarsePointer || canvasPointerDown;
+    reticle.setVisible(useCenter);
+    hoverTip.setAnchor(useCenter ? 'center' : 'pointer');
+    camera.getWorldDirection(lookDir);
+    const hit = useCenter ? pickCenter() : pickAt(pointerClient.x, pointerClient.y);
+    if (useCenter) {
+      if (!hit) {
+        if (reticleHitStable(reticleHadHit, false, turnDegSince(hitDirX, hitDirZ))) {
+          reticle.setHit(true);
+          return;
+        }
+        reticleHadHit = false;
+        reticle.setHit(false);
+        clearHover();
+        return;
+      }
+      reticleHadHit = true;
+      hitDirX = lookDir.x;
+      hitDirZ = lookDir.z;
+      reticle.setHit(true);
+    } else if (!hit) {
       clearHover();
       return;
     }
@@ -304,10 +416,10 @@ function boot() {
       hoveredProductId = null;
       hoveredNpcId = hit.id;
       highlight.visible = false;
-      hoverTip.show(
-        { titleNp: npcName(hit.id).nameNp, titleEn: hit.id === 'pasale-dai' ? 'Shopkeeper' : 'Neighbor', price: '', stock: 'क्लिक गर्नुहोस् · Click to greet' },
-        pointerClient.x,
-        pointerClient.y,
+      showLines(
+        { titleNp: npcName(hit.id).nameNp, titleEn: hit.id === 'pasale-dai' ? 'Shopkeeper' : 'Neighbor', price: '', stock: coarsePointer ? 'ट्याप गर्नुहोस् · Tap to greet' : 'क्लिक गर्नुहोस् · Click to greet' },
+        useCenter,
+        cameraMoved,
       );
       return;
     }
@@ -320,7 +432,7 @@ function boot() {
     }
     hoveredProductId = hit.id;
     hoveredNpcId = null;
-    hoverTip.show(tipLines(sku, stock, formatRupees(getVariant(hit.id, 0).price)), pointerClient.x, pointerClient.y);
+    showLines(tipLines(sku, stock, formatRupees(getVariant(hit.id, 0).price)), useCenter, cameraMoved);
   }
 
   const onPointerMove = (/** @type {PointerEvent} */ event) => {
@@ -348,6 +460,7 @@ function boot() {
     if (store.get().mode !== 'explore') return;
     theme.setMood(preset.mood ?? 'day');
     store.set({ mode: 'transition' });
+    if (player) player.clearPath();
     const origin = /** @type {[number, number, number]} */ ([camera.position.x, camera.position.y, camera.position.z]);
     rig.beginTransition(
       preset.position,
@@ -371,6 +484,7 @@ function boot() {
       return;
     }
     if (store.get().mode !== 'explore') return;
+    if (player) player.clearPath();
     tour.start();
     presetBar.setTourActive(true);
   }
@@ -410,7 +524,7 @@ function boot() {
     });
     const exploreDrag = createDragStream(canvas, {
       onDrag: (dx) => {
-        if (!player) return;
+        if (!player || pinch.isPinching()) return;
         stopTour();
         if (store.get().mode !== 'explore') return;
         player.stepTurn(-dx * PLAYER.dragYawPerPixel);
@@ -463,6 +577,7 @@ function boot() {
   function groundPointAt(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     pointerNdc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.far = Number.POSITIVE_INFINITY;
     raycaster.setFromCamera(pointerNdc, camera);
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const point = new THREE.Vector3();
@@ -470,16 +585,26 @@ function boot() {
     return groundHit ? [point.x, point.z] : null;
   }
 
+  /** @param {THREE.Object3D} proxy @returns {[number, number]} */
+  const standPoint = (proxy) => {
+    if (!player) return [proxy.position.x, proxy.position.z];
+    const dx = player.getX() - proxy.position.x;
+    const dz = player.getZ() - proxy.position.z;
+    const len = Math.hypot(dx, dz) || 1;
+    return [proxy.position.x + (dx / len) * PICK.standOffset, proxy.position.z + (dz / len) * PICK.standOffset];
+  };
+
   canvas.addEventListener('click', (event) => {
     if (!guard.wasClick(/** @type {PointerEvent} */ (event))) return;
     if (store.get().mode !== 'explore' || inspector) return;
-    const hit = pickAt(event.clientX, event.clientY);
+    const hit = pickAt(event.clientX, event.clientY, coarsePointer ? PICK.tapDistance : PICK.maxDistance);
     if (!hit) {
       if (!player) return;
       const target = groundPointAt(event.clientX, event.clientY);
       if (!target) return;
       stopTour();
       hoverTip.hide();
+      bottomSheet.hide();
       const path = findPath(navGrid, [player.getX(), player.getZ()], target);
       if (path) player.setPath(path);
       return;
@@ -490,8 +615,35 @@ function boot() {
     }
     stopTour();
     hoverTip.hide();
+    bottomSheet.hide();
+    const proxy = proxyFor(hit.id);
+    if (coarsePointer && player && proxy) {
+      const dist = Math.hypot(proxy.position.x - player.getX(), proxy.position.z - player.getZ());
+      if (dist > PICK.inspectReach) {
+        const path = findPath(navGrid, [player.getX(), player.getZ()], standPoint(proxy));
+        if (path) {
+          player.setPath(path, () => {
+            pointerDirty = true;
+            openInspector(getSku(hit.id), 0);
+          });
+          return;
+        }
+      }
+    }
     openInspector(getSku(hit.id), 0);
   });
+
+  const onCanvasDown = () => {
+    if (store.get().mode === 'explore') canvasPointerDown = true;
+    pointerDirty = true;
+  };
+  const onCanvasUp = () => {
+    canvasPointerDown = false;
+    pointerDirty = true;
+  };
+  canvas.addEventListener('pointerdown', onCanvasDown);
+  window.addEventListener('pointerup', onCanvasUp);
+  window.addEventListener('pointercancel', onCanvasUp);
 
   const applyDirection = (/** @type {import('./ui/dpad.js').Direction} */ direction) => {
     if (rig.getMode() !== 'orbit') return;
@@ -502,11 +654,19 @@ function boot() {
       radius: clampOrbitRadius(orbit.radius + vector.z * DPAD.stepZoom),
     });
   };
+  const pinch = createPinchZoom(canvas, {
+    getRadius: () => rig.getOrbit().radius,
+    onZoom: (radius) => {
+      if (rig.getMode() !== 'orbit') return;
+      const orbit = rig.getOrbit();
+      rig.setOrbit({ angle: orbit.angle, radius: clampOrbitRadius(radius) });
+    },
+  });
   const dpad = createDpad(body, { onDirection: applyDirection });
   const keyboard = createKeyboardControl(window, { onDirection: applyDirection });
   const drag = createDragStream(canvas, {
     onDrag: (dx, dy) => {
-      if (rig.getMode() !== 'orbit') return;
+      if (pinch.isPinching() || rig.getMode() !== 'orbit') return;
       rig.setOrbit(dragOrbit(rig.getOrbit(), dx, dy));
     },
   });
@@ -579,6 +739,7 @@ function boot() {
       return false;
     }
     store.set({ cartLines: result.lines });
+    haptic(navigator, HAPTICS.tick);
     return true;
   };
 
@@ -605,6 +766,7 @@ function boot() {
       nextStockMap[id] = Math.max(0, (nextStockMap[id] ?? 0) + delta);
     }
     store.set({ cartLines: result.lines, stockMap: nextStockMap });
+    haptic(navigator, HAPTICS.confirm);
     if (bill) bill.dispose();
     bill = renderBill(body, buildBill(result.pricedLines, result.summary, {
       orderId: newBillId(),
@@ -659,6 +821,12 @@ function boot() {
     if (postChain) postChain.dispose();
     if (disposeExploreControls) disposeExploreControls();
     hoverTip.dispose();
+    reticle.dispose();
+    bottomSheet.dispose();
+    pinch.dispose();
+    canvas.removeEventListener('pointerdown', onCanvasDown);
+    window.removeEventListener('pointerup', onCanvasUp);
+    window.removeEventListener('pointercancel', onCanvasUp);
     presetBar.dispose();
     products.dispose();
     shelfTags.dispose();
@@ -709,6 +877,9 @@ function boot() {
       player.update(fixedDelta);
       const next = tour.update(fixedDelta, rig.getMode() === 'settled');
       if (next) beginFlight(next);
+      const walking = player.hasPath();
+      if (wasWalking && !walking) pointerDirty = true;
+      wasWalking = walking;
     }
   }
 
@@ -743,14 +914,25 @@ function boot() {
     else rig.render();
     if (rig.getMode() !== 'orbit') publishCamera();
     if (store.get().mode === 'explore') {
-      if (pointerDirty) {
+      camera.getWorldDirection(lookDir);
+      const moved = Math.abs(camera.position.x - lastHoverCamX) > RETICLE.cameraMoveEpsilon
+        || Math.abs(camera.position.y - lastHoverCamY) > RETICLE.cameraMoveEpsilon
+        || Math.abs(camera.position.z - lastHoverCamZ) > RETICLE.cameraMoveEpsilon
+        || turnDegSince(lastHoverDirX, lastHoverDirZ) > RETICLE.cameraTurnDegEpsilon;
+      if (pointerDirty || moved) {
         pointerDirty = false;
-        applyHover();
+        applyHover(moved);
+        lastHoverCamX = camera.position.x;
+        lastHoverCamY = camera.position.y;
+        lastHoverCamZ = camera.position.z;
+        lastHoverDirX = lookDir.x;
+        lastHoverDirZ = lookDir.z;
       } else if (hoverTip.isVisible()) {
         hoverTip.move(pointerClient.x, pointerClient.y);
       }
-    } else if (hoverTip.isVisible()) {
+    } else if (hoverTip.isVisible() || reticle.isVisible() || bottomSheet.isOpen()) {
       clearHover();
+      reticle.setVisible(false);
     }
     if (postChain) postChain.render();
     else renderer.render(scene, camera);
