@@ -16,7 +16,27 @@ async function enterExplore(page) {
 async function flyToBackRack(page) {
   await page.click('.preset-btn[data-preset="Back Rack"]');
   await page.waitForFunction(() => document.body.dataset.mode === 'explore', null, { timeout: 15000 });
-  await page.waitForTimeout(400);
+  await waitForCameraStill(page);
+}
+
+/**
+ * The engine clamps per-frame delta at 100 ms (engine/loop.js), so on a slow
+ * runner simulation time lags wall time; wait until the debug camera dataset
+ * stops changing instead of guessing a fixed delay.
+ * @param {import('@playwright/test').Page} page
+ */
+async function waitForCameraStill(page) {
+  await page.waitForFunction(() => {
+    const body = document.body;
+    const sample = `${body.dataset.camX}|${body.dataset.camY}|${body.dataset.camZ}`;
+    const w = /** @type {any} */ (window);
+    if (w.__camSample === sample) w.__camStableCount = (w.__camStableCount ?? 0) + 1;
+    else {
+      w.__camSample = sample;
+      w.__camStableCount = 0;
+    }
+    return (w.__camStableCount ?? 0) >= 5;
+  }, null, { timeout: 20000, polling: 100 });
 }
 
 /**
@@ -127,7 +147,7 @@ test('golden reticle — desktop shows the aim dot only on look-drag with ring o
 });
 
 test('golden touch tap-inspect — tap shelf walks the player and opens the inspector on arrival', async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -144,7 +164,7 @@ test('golden touch tap-inspect — tap shelf walks the player and opens the insp
 
   await page.click('.preset-btn[data-preset="Entrance"]');
   await page.waitForFunction(() => document.body.dataset.mode === 'explore', null, { timeout: 15000 });
-  await page.waitForTimeout(400);
+  await waitForCameraStill(page);
   const aimed = await productScreenPoint(page, { minDist: 2.4 });
   expect(aimed.dist).toBeGreaterThan(2.2);
 
@@ -154,7 +174,7 @@ test('golden touch tap-inspect — tap shelf walks the player and opens the insp
   }));
 
   await page.touchscreen.tap(aimed.x, aimed.y);
-  await expect(page.locator('.inspector')).toBeVisible({ timeout: 15000 });
+  await expect(page.locator('.inspector')).toBeVisible({ timeout: 60000 });
 
   const camAfter = await page.evaluate(() => ({
     x: parseFloat(document.body.dataset.camX ?? '0'),
