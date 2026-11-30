@@ -39,7 +39,7 @@ test.describe('fixture styles', () => {
       const state = await overviewState(page);
 
       expect(state.drawCalls).toBeGreaterThan(0);
-      expect(state.drawCalls).toBeLessThanOrEqual(88);
+      expect(state.drawCalls).toBeLessThanOrEqual(90);
       expect(state.names).toContain('gondola');
       expect(state.names).toContain('shelf-tags');
 
@@ -87,7 +87,7 @@ test.describe('fixture styles', () => {
       return { names, drawCalls: /** @type {any} */ (window).__sagarmatha.stats().drawCalls };
     });
     expect(swapped.names).toContain('fixture-grid');
-    expect(swapped.drawCalls).toBeLessThanOrEqual(88);
+    expect(swapped.drawCalls).toBeLessThanOrEqual(90);
 
     await page.click('.preset-btn[data-preset="Back Rack"]');
     await page.waitForTimeout(1500);

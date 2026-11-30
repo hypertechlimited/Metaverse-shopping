@@ -158,9 +158,53 @@ hardcodes update in the **same PR** (doc-change-first parity rule).
    review passed.
 6. Zero render-loop allocation; stock-emptied facings lose their decal (stock truth).
 
-## 9. As-built (filled in at T9, after gates run)
+## 9. As-built (2026-11-28, T1–T9 complete)
 
-_Not yet written — this section records measured numbers only after the full gate suite runs._
+- **`world/labels.js` (T2):** `LABELS` constants (2048² atlas, 256² cells, 8×8, thumb 96,
+  uvInset 2 px, decal offset 3 mm, frontScale 0.95); `labelCellRect` / `labelUvRect` pure
+  grid + flipY uv math with inset; `hashSeed` (FNV-1a) → `mulberry32` seeded PRNG — no
+  `Math.random` anywhere; `LABEL_MOTIFS` — 17 hand-built motif painters keyed by art key;
+  `drawLabelCell(ctx, rect, sku, rng)` paints card (body→paper mix 0.72) → accent band →
+  motif → Devanagari `nameNp` → baked gloss band → weight label; `drawLabelAtlas` draws all
+  17 cells in catalog order; `buildLabelAtlas(renderer?)` → `makeTexture` (SRGB,
+  anisotropy ≤ 8, ClampToEdge) with a font-load redraw and a no-DOM fail-soft path for
+  node-env unit tests.
+- **`world/products.js` (T3):** `buildProducts(scene, renderer?)` adds ONE merged decal
+  mesh (`product-labels`, MeshStandardMaterial map = atlas, transparent, polygonOffset −1,
+  castShadow off) — exactly +1 draw call. `decalQuad` per placement reads
+  `LABEL_PLACEMENTS[shape]` (orientation table: pouch/box face +z, bar faces +y via
+  rotateX(−π/2), sack/pot/bottle/bundle get proud front cards); UV sub-rects per SKU cell.
+  Decal rebuild hooked into `rebuildZone`'s callers: `setStock` calls `rebuildDecals()`
+  when any zone went dirty (0-crossing truth), plus once at build. All-empty case hides
+  the mesh instead of merging zero geometries. Fixed a latent pre-existing bug the new
+  test exposed: `rebuildZone` crashed on `mergeGeometries([])` when an entire zone sold
+  out — now builds an empty `BufferGeometry`. Dispose covers mesh/material/texture.
+- **`main.js imageFor` (T4):** keyed by skuId now (drawer + inspector call sites updated);
+  renders `drawLabelCell` at 96² through the same dataURL cache — 3D↔UI parity by
+  construction. `world/thumbs.js` reduced to the `THUMBS` spec table (drawThumb/finish
+  painter removed — subtraction test).
+- **Catalog v2 (T5):** musuro dal 1kg 190→**165** / 2kg 370→**320**; mustard oil 1L
+  280→**380** / 2L 540→**740**. Four pinned anchors untouched; landing chips re-anchored
+  automatically via `variants[0].price`; `catalog.test.js` hardcodes + the ₹190 → ₹165
+  hover-tip assertion in `tests/golden/interaction.spec.js` updated in the same PR.
+- **Tests (T6):** `tests/unit/labels.test.js` — 19 tests: atlas constants, hash/PRNG
+  determinism + divergence, cell-rect tiling without overlap, uv bounds/flipY/inset,
+  cell-index uniqueness, painter contract over a recording stub ctx (all 17 art keys,
+  deterministic op traces, thumbnail-scale run, atlas-wide 2 × fillText per cell),
+  mixHex, placement table (bar = +y, pouch dz 0.07), and products decal integration
+  (merged mesh, sell-out drops 17→16 quads and restores, all-empty hides mesh).
+- **Gates (T7):** `tsc --noEmit` clean; vitest **435/435** (44 files); Playwright full
+  suite green across chunked runs (boot, landing, enter, architecture, labelAtlas,
+  commerce, bill, merchandising, interaction, reticle, perf, polish, presence,
+  resilience, fixtureStyles). `fixtureStyles.spec.js` inline budgets 88 → 90 (same
+  doc-first raise). Payload unchanged (procedural atlas).
+- **Golden (T8):** `tests/golden/labelAtlas.spec.js` — decal quads = 17 stocked / 16 with
+  `sakkhar-1kg` sold out (mesh visible both ways, zero console errors), Back Rack
+  close-up screenshots. Vision review: labels attached and legible (Devanagari readable),
+  no z-fighting/floating, warm tungsten light correct; drawer thumbs zoom-checked —
+  distinct label colors/motifs per product.
+- **Net:** +1 draw call; measured ledger **traditional 84 / modern 85 / supermart 89**
+  of budget 90 (exactly the §5 prediction). 0 payload growth, 0 render-loop allocation.
 
 ## 10. Sources (catalog v2)
 

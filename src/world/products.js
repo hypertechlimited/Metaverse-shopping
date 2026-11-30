@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CATALOG } from '../commerce/catalog.js';
 import { PRODUCT_SPOTS, ZONES } from './layout.js';
 import { THUMBS } from './thumbs.js';
+import { LABELS, LABEL_PLACEMENTS, buildLabelAtlas, labelCellIndex, labelUvRect } from './labels.js';
 import {
   SHAPE_HEIGHTS,
   SHAPE_RADIUS,
@@ -124,18 +125,21 @@ export function zoneOfSku(skuId) {
 /**
  * Builds all 17 SKU meshes: one vertex-colored merged mesh per zone (hero
  * facing slot per SKU, 4 draw calls), one InstancedMesh per shape class for
- * the extra facings (planogram-driven), and invisible raycast proxy boxes
- * carrying `userData.product` that cover each SKU's full facing block.
+ * the extra facings (planogram-driven), one merged label-decal mesh over the
+ * hero facings (1 draw call), and invisible raycast proxy boxes carrying
+ * `userData.product` that cover each SKU's full facing block.
  * @param {THREE.Scene} scene
+ * @param {THREE.WebGLRenderer} [renderer] optional; unit tests build without one
  * @returns {{
  *   zoneMeshes: THREE.Mesh[],
  *   proxies: THREE.Mesh[],
  *   facingMeshes: THREE.InstancedMesh[],
+ *   decalMesh: THREE.Mesh,
  *   setStock: (stockMap: Record<string, number>) => void,
  *   dispose: () => void,
  * }}
  */
-export function buildProducts(scene) {
+export function buildProducts(scene, renderer) {
   const placements = productPlacements();
   const plans = planFor(CATALOG);
   const material = new THREE.MeshStandardMaterial({
@@ -231,6 +235,62 @@ export function buildProducts(scene) {
 
   const wasEmpty = new Set();
 
+  const atlas = buildLabelAtlas(renderer);
+  const decalMaterial = new THREE.MeshStandardMaterial({
+    map: atlas.texture,
+    transparent: true,
+    roughness: 0.55,
+    metalness: 0,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const decalMesh = new THREE.Mesh(new THREE.BufferGeometry(), decalMaterial);
+  decalMesh.name = 'product-labels';
+  decalMesh.castShadow = false;
+  decalMesh.receiveShadow = true;
+  scene.add(decalMesh);
+
+  /** @param {import('./thumbs.js').ThumbShape} shape @param {{ x: number, y: number, z: number }} state @param {number} cellIndex @returns {THREE.BufferGeometry} */
+  const decalQuad = (shape, state, cellIndex) => {
+    const spec = LABEL_PLACEMENTS[shape];
+    if (!spec) throw new Error(`no label placement for shape: ${shape}`);
+    const quad = new THREE.PlaneGeometry(spec.w * LABELS.frontScale, spec.h * LABELS.frontScale);
+    const uv = labelUvRect(cellIndex);
+    const uvAttr = /** @type {THREE.BufferAttribute} */ (quad.attributes.uv);
+    for (let i = 0; i < uvAttr.count; i += 1) {
+      uvAttr.setXY(i, uv.u0 + uvAttr.getX(i) * (uv.u1 - uv.u0), uv.v0 + uvAttr.getY(i) * (uv.v1 - uv.v0));
+    }
+    if (spec.axis === '+y') {
+      quad.rotateX(-Math.PI / 2);
+      quad.translate(state.x, state.y + spec.cy + LABELS.offsetZ, state.z);
+    } else {
+      quad.translate(state.x, state.y + spec.cy, state.z + spec.dz + LABELS.offsetZ);
+    }
+    return quad;
+  };
+
+  const rebuildDecals = () => {
+    /** @type {THREE.BufferGeometry[]} */
+    const quads = [];
+    for (const placement of placements) {
+      if (wasEmpty.has(placement.id)) continue;
+      const state = skuStates.get(placement.id);
+      if (!state) throw new Error(`missing sku state: ${placement.id}`);
+      quads.push(decalQuad(placement.shape, state, labelCellIndex(placement.id)));
+    }
+    if (quads.length === 0) {
+      decalMesh.visible = false;
+      return;
+    }
+    decalMesh.visible = true;
+    const merged = mergeGeometries(quads);
+    for (const quad of quads) quad.dispose();
+    decalMesh.geometry.dispose();
+    decalMesh.geometry = merged;
+  };
+  rebuildDecals();
+
   /** @param {string} zone */
   const rebuildZone = (zone) => {
     const bucketEntry = zoneGeometries.get(zone);
@@ -248,7 +308,7 @@ export function buildProducts(scene) {
       for (const part of built) part.translate(state.x, state.y, state.z);
       parts.push(...built);
     }
-    const merged = mergeGeometries(parts);
+    const merged = parts.length > 0 ? mergeGeometries(parts) : new THREE.BufferGeometry();
     for (const part of parts) part.dispose();
     mesh.geometry.dispose();
     mesh.geometry = merged;
@@ -260,6 +320,7 @@ export function buildProducts(scene) {
     zoneMeshes,
     proxies,
     facingMeshes,
+    decalMesh,
     /**
      * Depletes facings to match live stock, resizes pick proxies to the
      * visible facing block, and rebuilds a zone mesh when a SKU crosses
@@ -311,6 +372,7 @@ export function buildProducts(scene) {
         entry.used = used;
       }
       for (const zone of dirtyZones) rebuildZone(zone);
+      if (dirtyZones.size > 0) rebuildDecals();
     },
     dispose() {
       for (const mesh of zoneMeshes) {
@@ -323,6 +385,10 @@ export function buildProducts(scene) {
         entry.mesh.dispose();
       }
       material.dispose();
+      scene.remove(decalMesh);
+      decalMesh.geometry.dispose();
+      decalMaterial.dispose();
+      atlas.texture.dispose();
       proxyGroup.remove(...proxies);
       proxyGeometry.dispose();
       proxyMaterial.dispose();
