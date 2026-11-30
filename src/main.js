@@ -38,7 +38,7 @@ import { fixtureTokensFor, styleFromParam } from './world/fixtureStyles.js';
 import { buildNpcs, npcName } from './world/npc.js';
 import { buildFacades } from './world/facades.js';
 import { placedGeometry, mergedParts, addMergedMesh } from './world/merge.js';
-import { drawThumb } from './world/thumbs.js';
+import { drawLabelCell, labelSeedFor, mulberry32, LABELS } from './world/labels.js';
 import { createDpad, createKeyboardControl, dragOrbit, clampOrbitRadius, DPAD, directionVector, MOVE_LABELS } from './ui/dpad.js';
 import { createLandingOverlay } from './ui/landing.js';
 import { createToast } from './ui/toast.js';
@@ -203,7 +203,7 @@ function boot() {
   buildAripana(scene, renderer);
   const atmosphere = buildAtmosphere(scene, renderer, { reducedMotion });
   buildProps(scene, renderer);
-  const products = buildProducts(scene);
+  const products = buildProducts(scene, renderer);
   const shelfTags = buildShelfTags(scene, renderer);
   const npcs = buildNpcs(scene, renderer);
 
@@ -731,11 +731,13 @@ function boot() {
   });
 
   const thumbUrls = new Map();
-  const imageFor = (/** @type {string} */ art) => {
-    let url = thumbUrls.get(art);
+  const imageFor = (/** @type {string} */ skuId) => {
+    let url = thumbUrls.get(skuId);
     if (url === undefined) {
-      url = makeArt(96, 96, (ctx, w, h) => drawThumb(ctx, w, h, art)).toDataURL();
-      thumbUrls.set(art, url);
+      const sku = getSku(skuId);
+      const size = LABELS.thumbSize;
+      url = makeArt(size, size, (ctx, w, h) => drawLabelCell(ctx, { x: 0, y: 0, w, h }, sku, mulberry32(labelSeedFor(sku)))).toDataURL();
+      thumbUrls.set(skuId, url);
     }
     return url;
   };
@@ -754,7 +756,7 @@ function boot() {
       sku,
       vIdx,
       stock: store.get().stockMap[sku.id] ?? 0,
-      image: imageFor(sku.art),
+      image: imageFor(sku.id),
       onClose: closeInspector,
       onAdd: (target, targetVIdx) => runAdd(target.id, targetVIdx, 1),
     });

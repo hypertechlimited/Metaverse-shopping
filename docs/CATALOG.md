@@ -55,6 +55,33 @@ Variant labels carry units; the label + price pair is what the catalog drawer, i
 
 ---
 
+## Catalog v2 — price re-anchor (M9, 2026-11-28; sources in `docs/M9-EXECUTION-PLAN.md` §10)
+
+A live-source pass (nubrimart.com daily Kathmandu list; Kathmandu Post 2026-09-13
+retail-association bulletin; kiranaghar.com.np; aafnaipasal.com) found two staples
+materially stale; everything else confirmed within tolerance. Only these cells move:
+
+| id | Variant | v1 ₹ | **v2 ₹** | Basis |
+|---|---|---|---|
+| `musuro-dal-1kg` | 1kg | 190 | **165** | Regular-grade listings Rs 138 (kiranaghar) / Rs 148 (aafnaipasal); v2 sits at a plausible corner-pasal markup above both |
+| `musuro-dal-1kg` | 2kg | 370 | **320** | 2 kg keeps ~3% below 2 × 1 kg bulk discount, matching v1's shape |
+| `toriko-tel-1l` | 1L | 280 | **380** | Kathmandu Post 2026-09-13 band Rs 410–460/L is volatile (supply disruption); v2 anchors just below the band for a discounting pasal |
+| `toriko-tel-1l` | 2L | 540 | **740** | 2 L keeps a small per-liter discount vs the band midpoint |
+
+**Pinned anchors (unchanged, re-verified):** waiwai-5pack v0 ₹95 · ilam-tea-250g v0 ₹180 ·
+gungdi-ghee v0 ₹420 · marsyangdi-rice-5kg v0 ₹310. Sugar ₹95/kg confirmed against
+nubrimart Rs 94/kg. Salt ₹25 and all ethnic/diaspora SKUs unchanged (no standardized
+listings — the RETAIL-DESIGN §5 "plausible and anchored" rule holds). Jeera masino rice
+premium band Rs 2,500–2,700/25 kg sits correctly above our medium-grain Marsyangdi
+pricing. **Volatility note:** mustard oil has moved repeatedly in 2026; any future
+re-anchor must re-check the current band before editing, doc-change-first.
+
+The table above amends the 17-SKU table below (v1 pricing preserved there as history);
+`src/commerce/catalog.js` and `tests/unit/catalog.test.js` follow the v2 values in the
+same PR — unit tests stay the parity gate against **this** document.
+
+---
+
 ## Pricing rules (binding semantics — the spec never spelled these out; decided here)
 
 All money math is integer rupees. Every percentage rounds with `Math.round`. Named constants in `commerce/pricing.js` (`QR_RATE`, `NAMASTE_RATE`, `PATAN_THRESHOLD`, `PATAN_DISCOUNT`, `DELIVERY_FEE`, `DELIVERY_FREE_AT`) — no magic numbers per `GUIDELINES.md` rule 3.

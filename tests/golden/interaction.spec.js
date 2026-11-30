@@ -138,7 +138,7 @@ test('golden hover — rack product tooltip, highlight, click opens inspector', 
   await page.mouse.move(640, 360, { steps: 4 });
   await expect(page.locator('.hover-tip')).toBeVisible();
   await expect(page.locator('.hover-tip-np')).toContainText('मुसुरो दाल');
-  await expect(page.locator('.hover-tip-meta')).toContainText('रू 190');
+  await expect(page.locator('.hover-tip-meta')).toContainText('रू 165');
 
   await page.screenshot({ path: 'test-results/golden-hover.png', fullPage: false });
 

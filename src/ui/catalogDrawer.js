@@ -32,7 +32,7 @@ const ZONE_LABELS = {
  * @param {(id: string, vIdx: number) => void} handlers.onDecrement
  * @param {(sku: Sku, vIdx: number) => void} handlers.onInspect
  * @param {(qrUsed: boolean, promoText: string) => void} handlers.onCheckout
- * @param {(art: string) => string} handlers.imageFor
+ * @param {(skuId: string) => string} handlers.imageFor
  * @returns {{ open: () => void, close: () => void, isOpen: () => boolean, refresh: () => void, dispose: () => void }}
  */
 export function createCatalogDrawer(host, { getLines, stockOf, onAdd, onDecrement, onInspect, onCheckout, imageFor }) {
@@ -120,7 +120,7 @@ export function createCatalogDrawer(host, { getLines, stockOf, onAdd, onDecremen
     open.className = 'catalog-open';
     const thumb = document.createElement('img');
     thumb.className = 'catalog-thumb';
-    thumb.src = imageFor(sku.art);
+    thumb.src = imageFor(sku.id);
     thumb.alt = '';
     thumb.width = 48;
     thumb.height = 48;
