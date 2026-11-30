@@ -34,7 +34,7 @@ export const PLAYER = {
  *   setTurnInput: (turn: number) => void,
  *   stepForward: (distance: number) => void,
  *   stepTurn: (angle: number) => void,
- *   setPath: (points: Array<[number, number]>) => void,
+ *   setPath: (points: Array<[number, number]>, onArrive?: () => void) => void,
  *   clearPath: () => void,
  *   hasPath: () => boolean,
  *   syncFrom: (position: [number, number, number], yaw: number) => void,
@@ -64,6 +64,14 @@ export function createPlayer(options) {
   /** @type {Array<[number, number]>} */
   let path = [];
   let pathIndex = 0;
+  /** @type {(() => void) | null} */
+  let onArrive = null;
+
+  const cancelPath = () => {
+    path = [];
+    pathIndex = 0;
+    onArrive = null;
+  };
 
   const approachEye = (/** @type {number} */ fixedDelta) => {
     if (reducedMotion) return PLAYER.eyeHeight;
@@ -91,8 +99,7 @@ export function createPlayer(options) {
       moveForward = Number.isFinite(forward) ? Math.min(1, Math.max(-1, forward)) : 0;
       moveStrafe = Number.isFinite(strafe) ? Math.min(1, Math.max(-1, strafe)) : 0;
       if (moveForward !== 0 || moveStrafe !== 0) {
-        path = [];
-        pathIndex = 0;
+        cancelPath();
       }
     },
     setTurnInput(value) {
@@ -107,11 +114,13 @@ export function createPlayer(options) {
     stepTurn(angle) {
       yaw += angle;
       visitorEye = false;
-      path = [];
-      pathIndex = 0;
+      cancelPath();
     },
-    setPath(points) {
+    setPath(points, arriveCallback) {
       if (!Array.isArray(points)) throw new Error('setPath requires a waypoint array');
+      if (arriveCallback !== undefined && typeof arriveCallback !== 'function') {
+        throw new Error('setPath onArrive must be a function');
+      }
       for (const point of points) {
         if (!Array.isArray(point) || point.length !== 2 || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
           throw new Error('setPath requires [x, z] waypoints');
@@ -119,10 +128,10 @@ export function createPlayer(options) {
       }
       path = points.map((point) => [point[0], point[1]]);
       pathIndex = 0;
+      onArrive = arriveCallback ?? null;
     },
     clearPath() {
-      path = [];
-      pathIndex = 0;
+      cancelPath();
     },
     hasPath() {
       return pathIndex < path.length;
@@ -143,8 +152,7 @@ export function createPlayer(options) {
       const length = Math.hypot(moveForward, moveStrafe);
       if (length > 0) {
         visitorEye = false;
-        path = [];
-        pathIndex = 0;
+        cancelPath();
       }
       if (length === 0 && pathIndex < path.length) {
         const target = path[pathIndex];
@@ -153,6 +161,11 @@ export function createPlayer(options) {
         const dist = Math.hypot(dx, dz);
         if (dist <= PLAYER.arrivalRadius) {
           pathIndex++;
+          if (pathIndex >= path.length && onArrive) {
+            const arrive = onArrive;
+            onArrive = null;
+            arrive();
+          }
         } else {
           const scale = Math.min(1, (PLAYER.moveSpeed * fixedDelta) / dist);
           const faceYaw = Math.atan2(dx, dz);

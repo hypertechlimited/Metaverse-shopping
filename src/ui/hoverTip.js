@@ -20,16 +20,25 @@ export function tipLines(sku, stock, priceLabel) {
 }
 
 /**
- * Pointer-following hover tooltip for 3D products. `aria-hidden` — the catalog
- * drawer remains the accessible full commerce path (XAUR).
+ * Hover tooltip for 3D products. `anchor: 'pointer'` follows the mouse (desktop
+ * fine pointer); `anchor: 'center'` fixes the tip above screen center so it
+ * reads steadily while the view rotates under the reticle. `aria-hidden` — the
+ * catalog drawer remains the accessible full commerce path (XAUR).
  * @param {HTMLElement} host
- * @returns {{ show: (lines: { titleNp: string, titleEn: string, price: string, stock: string }, clientX: number, clientY: number) => void, move: (clientX: number, clientY: number) => void, hide: () => void, isVisible: () => boolean, dispose: () => void }}
+ * @param {{ anchor?: 'pointer' | 'center' }} [options]
+ * @returns {{ show: (lines: { titleNp: string, titleEn: string, price: string, stock: string }, clientX: number, clientY: number) => void, move: (clientX: number, clientY: number) => void, setAnchor: (anchor: 'pointer' | 'center') => void, hide: () => void, isVisible: () => boolean, dispose: () => void }}
  */
-export function createHoverTip(host) {
+export function createHoverTip(host, options = {}) {
+  let anchor = options.anchor ?? 'pointer';
   const tip = document.createElement('div');
   tip.className = 'hover-tip';
   tip.setAttribute('aria-hidden', 'true');
   tip.hidden = true;
+
+  const applyAnchor = () => {
+    tip.classList.toggle('hover-tip-anchored', anchor === 'center');
+  };
+  applyAnchor();
 
   const titleNp = document.createElement('p');
   titleNp.className = 'hover-tip-np';
@@ -41,8 +50,12 @@ export function createHoverTip(host) {
   tip.append(titleNp, titleEn, meta);
   host.appendChild(tip);
 
-  /** @param {number} clientX @param {number} clientY */
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   */
   const position = (clientX, clientY) => {
+    if (anchor === 'center') return;
     tip.style.left = `${clientX + HOVER_TIP.offsetPx}px`;
     tip.style.top = `${clientY + HOVER_TIP.offsetPx}px`;
   };
@@ -64,6 +77,17 @@ export function createHoverTip(host) {
     move(clientX, clientY) {
       if (tip.hidden) return;
       position(clientX, clientY);
+    },
+    /** @param {'pointer' | 'center'} next */
+    setAnchor(next) {
+      if (next !== 'pointer' && next !== 'center') throw new Error('hoverTip anchor must be pointer or center');
+      if (anchor === next) return;
+      anchor = next;
+      applyAnchor();
+      if (anchor === 'center') {
+        tip.style.left = '';
+        tip.style.top = '';
+      }
     },
     hide() {
       tip.hidden = true;

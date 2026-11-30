@@ -46,6 +46,7 @@ Where this project goes if Phase 0 earns it, in order of dependency:
 3. **Identity & asset portability.** Track the Metaverse Standards Forum's conformance-profile work; keep every asset glTF-exportable so avatars/goods can cross platforms when real interop matures. This is why the zero-network, open-format discipline from Phase 0 is a long-vision asset, not a prototype constraint.
 4. **AR storefront layer.** GeoPose/AR-cloud standards (OGC GeoPose, OSCP) let a customer stand in the actual galli and see the pasal's live stock overlaid — the 3D scene graph and the SKU data model are already the required substrates.
 5. **AI-native retail.** Pasale Dai as a Nepali/English voice LLM agent with real inventory authority (Postgres RPC), turning the NPC from decoration into the primary sales interface for voice-first users.
+6. **Opt-in Pointer Lock mouse-look (M10+, considered and deferred in M8).** Raw-delta first-person look via the Pointer Lock API is the standard web FPS pattern, but it hides the cursor and would destroy the pointer-hover commerce path (tooltip picking, click-to-inspect). Revisit only as a default-off toggle, never the default desktop mode.
 
 ## Sequencing Rule
 

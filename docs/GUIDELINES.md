@@ -49,7 +49,7 @@ Enforcement: the Vision Reviewer role (see `SWARM-EXECUTION.md`) checks golden s
 ## Accessibility & Input
 
 - Full keyboard support: WASD/arrows movement, `E` inspect, `Esc` close overlays.
-- Touch: on-screen d-pad + drag-orbit; targets ≥ 44 px.
+- Touch: on-screen d-pad + drag-orbit; targets ≥ 44 px, **money-path controls ≥ 56 px** (add-to-jhola, checkout, close targets, preset bar — audit table in `docs/M8-EXECUTION-PLAN.md` §7). Multipoint/path gestures (pinch, drag-turn) always ship a single-pointer alternative (WCAG 2.5.1/2.5.7); pointer actions actuate on the up-event (2.5.2).
 - All DOM overlays have readable contrast (WCAG AA) against the 3D backdrop — use a scrim, never bare text on the canvas.
 - Reduced-motion: respect `prefers-reduced-motion` by shortening tweens to instant.
 
