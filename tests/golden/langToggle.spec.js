@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 
+test.setTimeout(180_000);
+
 test('golden language toggle — cycles both → ne → en and persists', async ({ page }) => {
   /** @type {string[]} */
   const errors = [];

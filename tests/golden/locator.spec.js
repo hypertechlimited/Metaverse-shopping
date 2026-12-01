@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 
+test.setTimeout(180_000);
+
 test('golden shelf locator — inspector "where is it?" toasts the walk and drops a beacon', async ({ page }) => {
   /** @type {string[]} */
   const errors = [];

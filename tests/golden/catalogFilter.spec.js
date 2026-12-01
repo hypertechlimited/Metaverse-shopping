@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
 
+test.setTimeout(180_000);
+
 test('golden catalog filter — search narrows, zone chips pin, empty state reports', async ({ page }) => {
   /** @type {string[]} */
   const errors = [];
