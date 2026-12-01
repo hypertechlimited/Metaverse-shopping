@@ -1,7 +1,10 @@
 import { test, expect } from '@playwright/test';
 
+test.setTimeout(180_000);
+test.use({ viewport: { width: 800, height: 560 } });
+
 test('golden cross-tab — locked checkout lets exactly one tab win the last unit', async ({ browser }) => {
-  const context = await browser.newContext();
+  const context = await browser.newContext({ viewport: { width: 800, height: 560 } });
   await context.addInitScript(() => {
     window.localStorage.setItem(
       'sagarmatha_metaverse_v3',

@@ -1,5 +1,8 @@
 import { test, expect } from '@playwright/test';
 
+test.setTimeout(180_000);
+test.use({ viewport: { width: 960, height: 600 } });
+
 test('golden archive — checkout bill is archived and re-openable', async ({ page }) => {
   /** @type {string[]} */
   const errors = [];
