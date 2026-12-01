@@ -14,5 +14,27 @@ export default defineConfig({
     reuseExistingServer: true,
     timeout: 30000,
   },
-  projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' }, testIgnore: /deviceMatrix\.spec\.js/ },
+    {
+      name: 'phone-portrait',
+      testMatch: /deviceMatrix\.spec\.js/,
+      use: { browserName: 'chromium', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 },
+    },
+    {
+      name: 'phone-landscape',
+      testMatch: /deviceMatrix\.spec\.js/,
+      use: { browserName: 'chromium', viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 },
+    },
+    {
+      name: 'tablet-portrait',
+      testMatch: /deviceMatrix\.spec\.js/,
+      use: { browserName: 'chromium', viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+    },
+    {
+      name: 'tablet-landscape',
+      testMatch: /deviceMatrix\.spec\.js/,
+      use: { browserName: 'chromium', viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+    },
+  ],
 });

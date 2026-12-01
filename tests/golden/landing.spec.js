@@ -17,7 +17,10 @@ test('golden landing', async ({ page }) => {
 
   await expect(page.locator('#scene')).toBeVisible();
   await expect(page.locator('#webgl-fallback')).toBeHidden();
-  await expect(page.locator('.dpad')).toBeVisible();
+  await expect(page.locator('.dpad')).toHaveCount(0);
+  await expect(page.locator('.joystick')).toHaveCount(0);
+  await expect(page.locator('body')).toHaveAttribute('data-pointer', 'fine');
+  await expect(page.locator('body')).toHaveAttribute('data-device', 'desktop');
 
   await page.waitForTimeout(1200);
   await page.screenshot({ path: 'test-results/golden-landing.png', fullPage: false });
