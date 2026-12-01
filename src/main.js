@@ -5,6 +5,8 @@ import { createPinchZoom } from './engine/gestures.js';
 import { haptic, HAPTICS } from './engine/haptics.js';
 import { createPostChain } from './engine/post.js';
 import { createStorage } from './engine/storage.js';
+import { createArchive } from './engine/archive.js';
+import { withStockLock, createStockSync, sameStockMap } from './engine/tabSync.js';
 import { createStore } from './engine/store.js';
 import { createCameraRig } from './engine/cameraRig.js';
 import { createPlayer, PLAYER } from './engine/player.js';
@@ -24,6 +26,7 @@ import { getSku, getVariant, initialStockMap, seedStockMap } from './commerce/ca
 import { addToCart, setCartQty, cartCount, cartSubtotal, checkoutCart, restoreCart } from './commerce/cart.js';
 import { formatRupees } from './commerce/pricing.js';
 import { newBillId, buildBill, renderBill } from './commerce/bill.js';
+import { initialMovements, restockMovement, saleMovements, sanitizeMovements } from './commerce/ledger.js';
 import { OBSTACLES, SHELL, LANDING_ORBIT, ENTER_POSITION, CAMERA_PRESETS, STREET, PLAYER_RADIUS } from './world/layout.js';
 import { makeArt, makeTexture, makeBump, drawBrick, drawBrickBump, drawBrickRoughness, drawCobble, drawCobbleBump, drawCobbleRoughness } from './world/art.js';
 import { buildTheme } from './world/theme.js';
@@ -46,6 +49,7 @@ import { createToast } from './ui/toast.js';
 import { createHud } from './ui/hud.js';
 import { createDebugHud } from './ui/debugHud.js';
 import { createCatalogDrawer } from './ui/catalogDrawer.js';
+import { createStockRoom, STOCK_ROOM } from './ui/stockRoom.js';
 import { createInspector } from './ui/inspector.js';
 import { createHoverTip, tipLines } from './ui/hoverTip.js';
 import { createReticle, reticleHitStable, RETICLE } from './ui/reticle.js';
@@ -242,8 +246,13 @@ function boot() {
   mountPost();
 
   const storage = createStorage();
+  const archive = createArchive();
   const persisted = /** @type {{ visitorName: string, stockMap: Record<string, number>, cartArr: Array<{ id: string, vIdx: number, qty: number }> }} */ (storage.load());
   const stockMap = seedStockMap(persisted.stockMap);
+  /** @type {import('./commerce/ledger.js').Movement[]} */
+  const emptyMovements = [];
+  /** @type {import('./commerce/bill.js').Bill[]} */
+  const emptyBills = [];
   const store = createStore({
     mode: 'landing',
     visitorName: typeof persisted.visitorName === 'string' ? persisted.visitorName : '',
@@ -251,7 +260,24 @@ function boot() {
     cartLines: restoreCart(persisted.cartArr, stockMap),
     fixtureStyle: styleFromParam(new URLSearchParams(window.location.search).get('style')),
     device: deviceProfile,
+    movements: emptyMovements,
+    bills: emptyBills,
   });
+
+  /** @returns {Record<string, number>} freshly seeded stock from shared localStorage */
+  const freshStockMap = () => {
+    const persistedState = /** @type {{ stockMap: Record<string, number> }} */ (storage.load());
+    return seedStockMap(persistedState.stockMap);
+  };
+
+  const applyRemoteStock = (/** @type {Record<string, number>} */ raw) => {
+    const next = seedStockMap(raw);
+    if (sameStockMap(store.get().stockMap, next)) return;
+    store.set({ stockMap: next });
+    drawer.refresh();
+    stockRoom.refresh();
+  };
+  const stockSync = createStockSync({ onRemoteStock: (raw) => applyRemoteStock(raw) });
   store.subscribe((current) => {
     body.dataset.mode = current.mode;
   });
@@ -285,6 +311,25 @@ function boot() {
   }
   body.dataset.mode = store.get().mode;
   body.dataset.audio = 'idle';
+
+  void (async () => {
+    try {
+      const persistedMovements = await archive.listMovements(1);
+      if (persistedMovements.length === 0) {
+        await archive.appendMovements(initialMovements(stockMap, Date.now()));
+      }
+      const [archivedMovements, archivedBills] = await Promise.all([
+        archive.listMovements(STOCK_ROOM.historyLimit),
+        archive.listBills(STOCK_ROOM.billLimit),
+      ]);
+      store.set({
+        movements: sanitizeMovements(archivedMovements).slice(0, STOCK_ROOM.historyLimit),
+        bills: archivedBills.slice(0, STOCK_ROOM.billLimit),
+      });
+    } catch {
+      /* archive unavailable — stock room starts empty this session */
+    }
+  })();
 
   const bell = createBell();
   const rig = createCameraRig({
@@ -792,26 +837,44 @@ function boot() {
   /** @type {ReturnType<typeof renderBill> | null} */
   let bill = null;
   const runCheckout = (/** @type {boolean} */ qrUsed, /** @type {string} */ promoText) => {
-    const state = store.get();
+    void runLockedCheckout(qrUsed, promoText);
+  };
+
+  const runLockedCheckout = async (/** @type {boolean} */ qrUsed, /** @type {string} */ promoText) => {
     const promos = promoText.split(/[\s,]+/).map((code) => code.trim().toUpperCase()).filter(Boolean);
-    const result = checkoutCart(state.cartLines, state.stockMap, { qrUsed, promos });
+    const result = await withStockLock(() => {
+      const shelf = freshStockMap();
+      const state = store.get();
+      const outcome = checkoutCart(state.cartLines, shelf, { qrUsed, promos });
+      if (!outcome.ok) return outcome;
+      /** @type {Record<string, number>} */
+      const nextStockMap = { ...shelf };
+      for (const [id, delta] of Object.entries(outcome.stockDelta)) {
+        nextStockMap[id] = Math.max(0, (nextStockMap[id] ?? 0) + delta);
+      }
+      store.set({ cartLines: outcome.lines, stockMap: nextStockMap });
+      return outcome;
+    });
     if (!result.ok) {
       createToast(body, result.reason === 'oversell' ? 'स्टक सकियो · Out of stock' : 'झोला खाली छ · Jhola is empty');
       return;
     }
-    /** @type {Record<string, number>} */
-    const nextStockMap = { ...state.stockMap };
-    for (const [id, delta] of Object.entries(result.stockDelta)) {
-      nextStockMap[id] = Math.max(0, (nextStockMap[id] ?? 0) + delta);
-    }
-    store.set({ cartLines: result.lines, stockMap: nextStockMap });
+    stockSync.publish(store.get().stockMap);
     haptic(navigator, HAPTICS.confirm);
-    if (bill) bill.dispose();
-    bill = renderBill(body, buildBill(result.pricedLines, result.summary, {
+    const billData = buildBill(result.pricedLines, result.summary, {
       orderId: newBillId(),
       dateIso: new Date().toISOString(),
-      visitorName: state.visitorName,
-    }), {
+      visitorName: store.get().visitorName,
+    });
+    const movements = saleMovements(result.stockDelta, Date.now());
+    store.set({
+      movements: [...movements, ...store.get().movements].slice(0, STOCK_ROOM.historyLimit),
+      bills: [billData, ...store.get().bills].slice(0, STOCK_ROOM.billLimit),
+    });
+    void archive.appendMovements(movements);
+    void archive.archiveBill(billData);
+    if (bill) bill.dispose();
+    bill = renderBill(body, billData, {
       onClose: () => {
         if (bill) {
           bill.dispose();
@@ -821,8 +884,30 @@ function boot() {
     });
   };
 
+  const runRestock = (/** @type {string} */ id, /** @type {number} */ qty) => withStockLock(() => {
+    const shelf = freshStockMap();
+    const current = shelf[id] ?? 0;
+    if (!Number.isInteger(qty) || qty < 1 || current + qty > STOCK_ROOM.restockMax) return false;
+    const movement = restockMovement(id, qty, Date.now());
+    store.set({
+      stockMap: { ...shelf, [id]: current + qty },
+      movements: [movement, ...store.get().movements].slice(0, STOCK_ROOM.historyLimit),
+    });
+    void archive.appendMovements([movement]);
+    return true;
+  }).then((ok) => {
+    if (ok) {
+      stockSync.publish(store.get().stockMap);
+      haptic(navigator, HAPTICS.tick);
+    }
+    return ok;
+  });
+
   const hudHost = document.getElementById('hud');
-  const hud = createHud(/** @type {HTMLElement} */ (hudHost), { onCartClick: () => drawer.open() });
+  const hud = createHud(/** @type {HTMLElement} */ (hudHost), {
+    onCartClick: () => drawer.open(),
+    onStockClick: () => stockRoom.open(),
+  });
   const debugHud = probe
     ? createDebugHud(/** @type {HTMLElement} */ (hudHost), {
         initialDpr: basePixelRatio,
@@ -840,6 +925,23 @@ function boot() {
     onInspect: openInspector,
     onCheckout: runCheckout,
   });
+  const stockRoom = createStockRoom(body, {
+    stockOf: (id) => store.get().stockMap[id] ?? 0,
+    onRestock: runRestock,
+    getMovements: () => store.get().movements,
+    getBills: () => store.get().bills,
+    onOpenBill: (/** @type {import('./commerce/bill.js').Bill} */ archived) => {
+      if (bill) bill.dispose();
+      bill = renderBill(body, archived, {
+        onClose: () => {
+          if (bill) {
+            bill.dispose();
+            bill = null;
+          }
+        },
+      });
+    },
+  });
   store.subscribe((current) => {
     hud.setCart(cartCount(current.cartLines), cartSubtotal(current.cartLines));
   });
@@ -855,6 +957,9 @@ function boot() {
     theme.dispose();
     hud.dispose();
     drawer.dispose();
+    stockRoom.dispose();
+    stockSync.dispose();
+    archive.dispose();
     closeInspector();
     if (bill) bill.dispose();
     if (postChain) postChain.dispose();

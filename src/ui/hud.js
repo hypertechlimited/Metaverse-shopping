@@ -1,7 +1,8 @@
 /**
- * HUD commerce strip: jhola (cart) button with count badge and live subtotal.
- * Hidden on the landing screen via `body[data-mode]`; pointers are enabled
- * only on the button itself (the #hud host is pointer-events: none).
+ * HUD commerce strip: jhola (cart) button with count badge and live subtotal,
+ * plus the pasale-side stock-room entry. Hidden on the landing screen via
+ * `body[data-mode]`; pointers are enabled only on the buttons themselves (the
+ * #hud host is pointer-events: none).
  */
 
 import { formatRupees } from '../commerce/pricing.js';
@@ -12,14 +13,38 @@ export const HUD = {
 
 /**
  * @param {HTMLElement} host
- * @param {{ onCartClick: () => void }} handlers
+ * @param {{ onCartClick: () => void, onStockClick: () => void }} handlers
  * @returns {{ setCart: (count: number, subtotal: number) => void, dispose: () => void }}
  */
-export function createHud(host, { onCartClick }) {
+export function createHud(host, { onCartClick, onStockClick }) {
   if (typeof onCartClick !== 'function') throw new Error('hud requires onCartClick');
+  if (typeof onStockClick !== 'function') throw new Error('hud requires onStockClick');
 
   const strip = document.createElement('div');
   strip.className = 'hud-commerce';
+
+  const stockButton = document.createElement('button');
+  stockButton.type = 'button';
+  stockButton.className = 'hud-stock';
+  stockButton.setAttribute('aria-label', 'स्टक रुम खोल्नुहोस् · Open the stock room');
+
+  const stockIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  stockIcon.setAttribute('viewBox', '0 0 24 24');
+  stockIcon.setAttribute('aria-hidden', 'true');
+  stockIcon.classList.add('hud-stock-icon');
+  const stockPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  stockPath.setAttribute('d', 'M12 2 3 6.2v11.6L12 22l9-4.2V6.2L12 2Zm0 2.2 6.2 2.9L12 10 5.8 7.1 12 4.2ZM5 8.9l6 2.8v7.7l-6-2.8V8.9Zm8 10.5v-7.7l6-2.8v7.7l-6 2.8Z');
+  stockIcon.appendChild(stockPath);
+  stockButton.appendChild(stockIcon);
+
+  const stockLabel = document.createElement('span');
+  stockLabel.className = 'hud-stock-label';
+  stockLabel.textContent = 'स्टक';
+  stockButton.appendChild(stockLabel);
+
+  const handleStockClick = () => onStockClick();
+  stockButton.addEventListener('click', handleStockClick);
+  strip.appendChild(stockButton);
 
   const cartButton = document.createElement('button');
   cartButton.type = 'button';
@@ -64,6 +89,7 @@ export function createHud(host, { onCartClick }) {
       subtotalEl.textContent = formatRupees(subtotal);
     },
     dispose() {
+      stockButton.removeEventListener('click', handleStockClick);
       cartButton.removeEventListener('click', handleClick);
       strip.remove();
     },
