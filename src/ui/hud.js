@@ -6,6 +6,7 @@
  */
 
 import { formatRupees } from '../commerce/pricing.js';
+import { langButtonLabel } from './lang.js';
 
 export const HUD = {
   badgeMax: 99,
@@ -13,15 +14,27 @@ export const HUD = {
 
 /**
  * @param {HTMLElement} host
- * @param {{ onCartClick: () => void, onStockClick: () => void }} handlers
- * @returns {{ setCart: (count: number, subtotal: number) => void, dispose: () => void }}
+ * @param {{ onCartClick: () => void, onStockClick: () => void, onLangClick: () => void }} handlers
+ * @returns {{ setCart: (count: number, subtotal: number) => void, setLang: (mode: 'both' | 'ne' | 'en') => void, dispose: () => void }}
  */
-export function createHud(host, { onCartClick, onStockClick }) {
+export function createHud(host, { onCartClick, onStockClick, onLangClick }) {
   if (typeof onCartClick !== 'function') throw new Error('hud requires onCartClick');
   if (typeof onStockClick !== 'function') throw new Error('hud requires onStockClick');
+  if (typeof onLangClick !== 'function') throw new Error('hud requires onLangClick');
 
   const strip = document.createElement('div');
   strip.className = 'hud-commerce';
+
+  const langButton = document.createElement('button');
+  langButton.type = 'button';
+  langButton.className = 'hud-lang';
+  langButton.setAttribute('aria-label', 'भाषा · Language display');
+  const langLabel = document.createElement('span');
+  langLabel.className = 'hud-lang-label';
+  langButton.appendChild(langLabel);
+  const handleLangClick = () => onLangClick();
+  langButton.addEventListener('click', handleLangClick);
+  strip.appendChild(langButton);
 
   const stockButton = document.createElement('button');
   stockButton.type = 'button';
@@ -88,7 +101,12 @@ export function createHud(host, { onCartClick, onStockClick }) {
       badge.classList.toggle('is-empty', count === 0);
       subtotalEl.textContent = formatRupees(subtotal);
     },
+    /** @param {'both' | 'ne' | 'en'} mode */
+    setLang(mode) {
+      langLabel.textContent = langButtonLabel(mode);
+    },
     dispose() {
+      langButton.removeEventListener('click', handleLangClick);
       stockButton.removeEventListener('click', handleStockClick);
       cartButton.removeEventListener('click', handleClick);
       strip.remove();

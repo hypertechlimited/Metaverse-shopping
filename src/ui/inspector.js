@@ -14,9 +14,10 @@ import { formatRupees } from '../commerce/pricing.js';
  * @param {string} spec.image
  * @param {() => void} spec.onClose
  * @param {(sku: import('../commerce/catalog.js').Sku, vIdx: number) => boolean} spec.onAdd
+ * @param {(sku: import('../commerce/catalog.js').Sku) => void} spec.onLocate
  * @returns {{ dispose: () => void }}
  */
-export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd }) {
+export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd, onLocate }) {
   const overlay = document.createElement('div');
   overlay.className = 'inspector';
   overlay.setAttribute('role', 'dialog');
@@ -82,6 +83,13 @@ export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd 
 
   const actions = document.createElement('div');
   actions.className = 'inspector-actions';
+  const locateBtn = document.createElement('button');
+  locateBtn.type = 'button';
+  locateBtn.className = 'inspector-locate';
+  locateBtn.textContent = 'कहाँ छ? · Where is it?';
+  const locate = () => onLocate(sku);
+  locateBtn.addEventListener('click', locate);
+  actions.appendChild(locateBtn);
   const addBtn = document.createElement('button');
   addBtn.type = 'button';
   addBtn.className = 'inspector-add';
@@ -121,6 +129,7 @@ export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd 
       document.removeEventListener('keydown', handleKeydown, true);
       closeBtn.removeEventListener('click', handleClose);
       addBtn.removeEventListener('click', add);
+      locateBtn.removeEventListener('click', locate);
       overlay.remove();
     },
   };
