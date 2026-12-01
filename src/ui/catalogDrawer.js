@@ -1,9 +1,9 @@
 /**
  * Catalog drawer — the complete DOM commerce path without raycasting (XAUR
- * requirement in docs/RESEARCH-GAPS.md §6). Grouped by merchandising zone,
- * live stock badges, variant selects, jhola footer with QR + promo + checkout.
- * Every handler is dispatched through main.js store actions; this module
- * never mutates commerce state itself.
+ * requirement in docs/RESEARCH-GAPS.md §6). Search + zone filters over the
+ * grouped list, live stock badges, variant selects, jhola footer with QR +
+ * promo + checkout. Every handler is dispatched through main.js store
+ * actions; this module never mutates commerce state itself.
  */
 
 import { CATALOG } from '../commerce/catalog.js';
@@ -13,15 +13,34 @@ import { cartSubtotal, committedQtyFor } from '../commerce/cart.js';
 /** @typedef {import('../commerce/cart.js').CartLine} CartLine */
 /** @typedef {import('../commerce/catalog.js').Sku} Sku */
 
-const ZONE_ORDER = ['Counter', 'Back Rack', 'Front Pedi', 'Corner'];
+export const CATALOG_ZONES = ['Counter', 'Back Rack', 'Front Pedi', 'Corner'];
 
 /** @type {Record<string, string>} */
-const ZONE_LABELS = {
+export const ZONE_LABELS = {
   Counter: 'काउन्टर · Counter',
   'Back Rack': 'पछाडिको ताक · Back Rack',
   'Front Pedi': 'अगाडिको पेडी · Front Pedi',
   Corner: 'कुनो · Corner',
 };
+
+/**
+ * Pure catalog filter — case-insensitive English match, exact-substring
+ * Devanagari match, plus an optional zone pin. Empty query and 'all' return
+ * everything in catalog order.
+ *
+ * @param {Sku[]} skus
+ * @param {string} query
+ * @param {string} zone zone name or 'all'
+ * @returns {Sku[]}
+ */
+export function filterCatalog(skus, query, zone) {
+  const needle = query.trim().toLowerCase();
+  return skus.filter((sku) => {
+    if (zone !== 'all' && sku.zone !== zone) return false;
+    if (!needle) return true;
+    return sku.nameEn.toLowerCase().includes(needle) || sku.nameNp.includes(query.trim());
+  });
+}
 
 /**
  * @param {HTMLElement} host
@@ -54,6 +73,35 @@ export function createCatalogDrawer(host, { getLines, stockOf, onAdd, onDecremen
   closeBtn.textContent = '×';
   header.append(title, closeBtn);
   aside.appendChild(header);
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'catalog-toolbar';
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.className = 'catalog-search';
+  search.placeholder = 'खोज्नुहोस् · Search the pasal';
+  search.setAttribute('aria-label', 'खोज्नुहोस् · Search the pasal');
+  search.spellcheck = false;
+  toolbar.appendChild(search);
+  const zoneChips = document.createElement('div');
+  zoneChips.className = 'catalog-zone-chips';
+  const chipAll = document.createElement('button');
+  chipAll.type = 'button';
+  chipAll.className = 'catalog-zone-chip is-active';
+  chipAll.dataset.zone = 'all';
+  chipAll.textContent = 'सबै · All';
+  zoneChips.appendChild(chipAll);
+  for (const zone of CATALOG_ZONES) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'catalog-zone-chip';
+    chip.dataset.zone = zone;
+    chip.setAttribute('lang', 'ne');
+    chip.textContent = ZONE_LABELS[zone];
+    zoneChips.appendChild(chip);
+  }
+  toolbar.appendChild(zoneChips);
+  aside.appendChild(toolbar);
 
   const list = document.createElement('div');
   list.className = 'catalog-list';
@@ -103,6 +151,25 @@ export function createCatalogDrawer(host, { getLines, stockOf, onAdd, onDecremen
   const handleCheckout = () => onCheckout(qrCheck.checked, promoInput.value);
   closeBtn.addEventListener('click', handleClose);
   checkoutBtn.addEventListener('click', handleCheckout);
+
+  let query = '';
+  let activeZone = 'all';
+  const handleSearch = () => {
+    query = search.value;
+    renderList();
+  };
+  const handleChip = (/** @type {Event} */ event) => {
+    const target = /** @type {HTMLElement} */ (event.target);
+    const chip = target instanceof Element ? target.closest('.catalog-zone-chip') : null;
+    if (!chip) return;
+    activeZone = /** @type {HTMLElement} */ (chip).dataset.zone ?? 'all';
+    for (const entry of zoneChips.querySelectorAll('.catalog-zone-chip')) {
+      entry.classList.toggle('is-active', entry === chip);
+    }
+    renderList();
+  };
+  search.addEventListener('input', handleSearch);
+  zoneChips.addEventListener('click', handleChip);
 
   /** @param {HTMLElement} row @param {Sku} sku */
   function rowPrice(row, sku) {
@@ -232,16 +299,28 @@ export function createCatalogDrawer(host, { getLines, stockOf, onAdd, onDecremen
   function renderList() {
     list.textContent = '';
     const lines = getLines();
-    for (const zone of ZONE_ORDER) {
+    const visible = filterCatalog(CATALOG, query, activeZone);
+    let rendered = 0;
+    for (const zone of CATALOG_ZONES) {
+      const zoneSkus = visible.filter((entry) => entry.zone === zone);
+      if (zoneSkus.length === 0) continue;
       const heading = document.createElement('h3');
       heading.className = 'catalog-zone';
       heading.setAttribute('lang', 'ne');
       heading.textContent = ZONE_LABELS[zone];
       list.appendChild(heading);
-      for (const sku of CATALOG.filter((entry) => entry.zone === zone)) {
+      for (const sku of zoneSkus) {
         const activeLine = lines.find((line) => line.id === sku.id);
         list.appendChild(buildRow(sku, activeLine ? activeLine.vIdx : 0));
+        rendered += 1;
       }
+    }
+    if (rendered === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'catalog-empty';
+      empty.setAttribute('lang', 'ne');
+      empty.textContent = 'कुनै बस्तु भेटिएन · Nothing matches';
+      list.appendChild(empty);
     }
     refreshTotals();
   }
@@ -276,6 +355,8 @@ export function createCatalogDrawer(host, { getLines, stockOf, onAdd, onDecremen
       document.removeEventListener('keydown', handleKeydown);
       closeBtn.removeEventListener('click', handleClose);
       checkoutBtn.removeEventListener('click', handleCheckout);
+      search.removeEventListener('input', handleSearch);
+      zoneChips.removeEventListener('click', handleChip);
       aside.remove();
     },
   };

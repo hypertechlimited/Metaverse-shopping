@@ -13,6 +13,7 @@ import { createPlayer, PLAYER } from './engine/player.js';
 import { buildNavGrid, findPath } from './engine/nav.js';
 import { createPerfGovernor } from './engine/perfGovernor.js';
 import { detectDeviceProfile, fovForViewport, basePixelRatioFor, shadowSizeForTier } from './engine/device.js';
+import { locateSku } from './engine/locator.js';
 import { createDebugProbe } from './engine/debugProbe.js';
 import { createTelemetry } from './engine/telemetry.js';
 import { createInpMonitor } from './engine/inp.js';
@@ -57,6 +58,7 @@ import { createBottomSheet } from './ui/bottomSheet.js';
 import { createPresetBar } from './ui/presetBar.js';
 import { createJoystick } from './ui/joystick.js';
 import { renderFallbackCatalog } from './ui/fallback.js';
+import { normalizeLang, nextLangMode } from './ui/lang.js';
 
 function supportsWebGL2() {
   const probe = document.createElement('canvas');
@@ -247,7 +249,7 @@ function boot() {
 
   const storage = createStorage();
   const archive = createArchive();
-  const persisted = /** @type {{ visitorName: string, stockMap: Record<string, number>, cartArr: Array<{ id: string, vIdx: number, qty: number }> }} */ (storage.load());
+  const persisted = /** @type {{ visitorName: string, stockMap: Record<string, number>, cartArr: Array<{ id: string, vIdx: number, qty: number }>, lang?: string }} */ (storage.load());
   const stockMap = seedStockMap(persisted.stockMap);
   /** @type {import('./commerce/ledger.js').Movement[]} */
   const emptyMovements = [];
@@ -262,6 +264,7 @@ function boot() {
     device: deviceProfile,
     movements: emptyMovements,
     bills: emptyBills,
+    lang: normalizeLang(persisted.lang),
   });
 
   /** @returns {Record<string, number>} freshly seeded stock from shared localStorage */
@@ -288,7 +291,12 @@ function boot() {
       visitorName: current.visitorName,
       stockMap: current.stockMap,
       cartArr: current.cartLines,
+      lang: current.lang,
     });
+  });
+  body.dataset.lang = store.get().lang;
+  store.subscribe((current) => {
+    body.dataset.lang = current.lang;
   });
   store.subscribe((current) => {
     products.setStock(current.stockMap);
@@ -344,6 +352,23 @@ function boot() {
   const highlight = new THREE.BoxHelper(products.proxies[0], 0xfbbf24);
   highlight.visible = false;
   scene.add(highlight);
+
+  const locatorBeacon = new THREE.Group();
+  locatorBeacon.name = 'shelf-locator-beacon';
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.24, 0.34, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+  );
+  beaconRing.rotation.x = -Math.PI / 2;
+  const beaconBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.025, 1.7, 8, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.4, depthWrite: false }),
+  );
+  beaconBeam.position.y = 0.85;
+  locatorBeacon.add(beaconRing, beaconBeam);
+  locatorBeacon.visible = false;
+  scene.add(locatorBeacon);
+  let beaconUntil = 0;
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
@@ -804,6 +829,23 @@ function boot() {
       inspector = null;
     }
   };
+  const runLocate = (/** @type {import('./commerce/catalog.js').Sku} */ sku) => {
+    closeInspector();
+    const origin = player
+      ? [player.getX(), player.getZ()]
+      : [camera.position.x, camera.position.z];
+    const located = locateSku(sku.id, origin[0], origin[1]);
+    locatorBeacon.position.set(located.spot[0], located.spot[1] + 0.03, located.spot[2]);
+    locatorBeacon.visible = true;
+    beaconUntil = performance.now() + 6000;
+    createToast(body, `${sku.nameNp} → ${located.zoneNp} · ${located.distanceM} m · ${located.directionNp} (${located.directionEn})`);
+    const proxy = proxyFor(sku.id);
+    if (player && proxy) {
+      const path = findPath(navGrid, [player.getX(), player.getZ()], standPoint(proxy));
+      if (path) player.setPath(path);
+    }
+  };
+
   const openInspector = (/** @type {import('./commerce/catalog.js').Sku} */ sku, /** @type {number} */ vIdx) => {
     closeInspector();
     inspector = createInspector(body, {
@@ -813,6 +855,7 @@ function boot() {
       image: imageFor(sku.id),
       onClose: closeInspector,
       onAdd: (target, targetVIdx) => runAdd(target.id, targetVIdx, 1),
+      onLocate: runLocate,
     });
   };
 
@@ -904,9 +947,14 @@ function boot() {
   });
 
   const hudHost = document.getElementById('hud');
+  const runLangToggle = () => {
+    store.set({ lang: nextLangMode(store.get().lang) });
+  };
+
   const hud = createHud(/** @type {HTMLElement} */ (hudHost), {
     onCartClick: () => drawer.open(),
     onStockClick: () => stockRoom.open(),
+    onLangClick: runLangToggle,
   });
   const debugHud = probe
     ? createDebugHud(/** @type {HTMLElement} */ (hudHost), {
@@ -944,8 +992,10 @@ function boot() {
   });
   store.subscribe((current) => {
     hud.setCart(cartCount(current.cartLines), cartSubtotal(current.cartLines));
+    hud.setLang(current.lang);
   });
   hud.setCart(cartCount(store.get().cartLines), cartSubtotal(store.get().cartLines));
+  hud.setLang(store.get().lang);
 
   const releaseControls = () => {
     if (dpad) dpad.dispose();
@@ -979,6 +1029,11 @@ function boot() {
     peer.dispose();
     scene.remove(highlight);
     highlight.dispose();
+    scene.remove(locatorBeacon);
+    beaconRing.geometry.dispose();
+    /** @type {THREE.MeshBasicMaterial} */ (beaconRing.material).dispose();
+    beaconBeam.geometry.dispose();
+    /** @type {THREE.MeshBasicMaterial} */ (beaconBeam.material).dispose();
     if (probe) probe.dispose();
     if (debugHud) debugHud.dispose();
     inp.uninstall();
@@ -1033,6 +1088,14 @@ function boot() {
   function render(timeMs) {
     if (debugHud) debugHud.update(timeMs);
     if (probe) probe.beginFrame();
+    if (locatorBeacon.visible) {
+      if (timeMs > beaconUntil) {
+        locatorBeacon.visible = false;
+      } else {
+        const pulse = 1 + 0.1 * Math.sin(timeMs * 0.006);
+        beaconRing.scale.setScalar(pulse);
+      }
+    }
     governor.observeFrame(timeMs);
     const tierStep = governor.update(timeMs);
     if (tierStep >= 0) {
