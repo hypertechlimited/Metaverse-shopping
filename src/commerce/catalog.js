@@ -56,3 +56,20 @@ export function initialStockMap() {
   for (const sku of CATALOG) map[sku.id] = sku.stock;
   return map;
 }
+
+/** @param {unknown} raw @returns {Record<string, number>} persisted keys validated against the catalog */
+export function seedStockMap(raw) {
+  const stockMap = initialStockMap();
+  if (raw === null || typeof raw !== 'object') return stockMap;
+  for (const [id, value] of Object.entries(raw)) {
+    try {
+      getSku(id);
+    } catch {
+      continue;
+    }
+    if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 99) {
+      stockMap[id] = value;
+    }
+  }
+  return stockMap;
+}

@@ -152,27 +152,35 @@ test('golden hover — rack product tooltip, highlight, click opens inspector', 
   expect(errors).toEqual([]);
 });
 
-test('golden explore d-pad — movement steps with collision', async ({ page }) => {
+test('golden explore d-pad — movement steps with collision', async ({ page, browser }) => {
   test.setTimeout(180_000);
-  await page.setViewportSize({ width: 640, height: 360 });
-  await enterExplore(page);
+  const touchContext = await browser.newContext({
+    viewport: { width: 640, height: 360 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+  const touchPage = await touchContext.newPage();
+  await enterExplore(touchPage);
 
-  const before = await cameraPosition(page);
+  const before = await cameraPosition(touchPage);
 
   for (let i = 0; i < 5; i++) {
-    await page.locator('.dpad-up').click({ force: true });
+    await touchPage.locator('.dpad-up').click({ force: true });
   }
-  const after = await cameraPosition(page);
+  const after = await cameraPosition(touchPage);
   const moved = Math.hypot(after.x - before.x, after.z - before.z);
   expect(moved).toBeGreaterThan(0.5);
 
   for (let i = 0; i < 40; i++) {
-    await page.locator('.dpad-up').click({ force: true });
+    await touchPage.locator('.dpad-up').click({ force: true });
   }
-  const pinned = await cameraPosition(page);
+  const pinned = await cameraPosition(touchPage);
   for (const box of OBSTACLES) {
     const dx = Math.max(box.minX - pinned.x, 0, pinned.x - box.maxX);
     const dz = Math.max(box.minZ - pinned.z, 0, pinned.z - box.maxZ);
     expect(Math.hypot(dx, dz), `clear of ${box.name}`).toBeGreaterThanOrEqual(PLAYER_RADIUS - 0.02);
   }
+
+  await touchContext.close();
 });

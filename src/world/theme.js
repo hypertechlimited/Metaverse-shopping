@@ -18,6 +18,7 @@ export const THEME = {
     position: /** @type {[number, number, number]} */ ([8, 10, 6]),
     shadowExtent: 7,
     shadowMapSize: 2048,
+    minShadowMapSize: 256,
     shadowRadius: 3,
     shadowBias: -0.0001,
     shadowNormalBias: 0.02,
@@ -100,7 +101,7 @@ export function contactDecals() {
 
 /** @typedef {keyof typeof MOODS} MoodName */
 
-/** @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer @returns {{ setMood: (mood: MoodName) => boolean, setStyleLighting: (light: import('./fixtureStyles.js').FixtureTokens['light']) => boolean, dispose: () => void }} */
+/** @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer @returns {{ setMood: (mood: MoodName) => boolean, setStyleLighting: (light: import('./fixtureStyles.js').FixtureTokens['light']) => boolean, setShadowMapSize: (size: number) => boolean, dispose: () => void }} */
 export function buildTheme(scene, renderer) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   /** @type {Record<MoodName, { texture: THREE.Texture, envMap: THREE.Texture }>} */
@@ -192,11 +193,23 @@ export function buildTheme(scene, renderer) {
     return applyMood(config);
   }
 
+  /** @param {number} size @returns {boolean} */
+  function setShadowMapSize(size) {
+    if (!Number.isInteger(size) || size < THEME.sun.minShadowMapSize) return false;
+    sun.shadow.mapSize.set(size, size);
+    if (sun.shadow.map) {
+      sun.shadow.map.dispose();
+      /** @type {any} */ (sun.shadow).map = null;
+    }
+    return true;
+  }
+
   setMood('day');
 
   return {
     setMood,
     setStyleLighting,
+    setShadowMapSize,
     dispose() {
       decalMesh.geometry.dispose();
       scene.remove(decalMesh);

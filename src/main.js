@@ -10,6 +10,7 @@ import { createCameraRig } from './engine/cameraRig.js';
 import { createPlayer, PLAYER } from './engine/player.js';
 import { buildNavGrid, findPath } from './engine/nav.js';
 import { createPerfGovernor } from './engine/perfGovernor.js';
+import { detectDeviceProfile, fovForViewport, basePixelRatioFor, shadowSizeForTier } from './engine/device.js';
 import { createDebugProbe } from './engine/debugProbe.js';
 import { createTelemetry } from './engine/telemetry.js';
 import { createInpMonitor } from './engine/inp.js';
@@ -19,7 +20,7 @@ import { addSample, trimBuffer, sampleAt } from './engine/avatar.js';
 import { buildPeer } from './world/peer.js';
 import { createTour } from './engine/tour.js';
 import { createBell } from './engine/audio.js';
-import { getSku, getVariant, initialStockMap } from './commerce/catalog.js';
+import { getSku, getVariant, initialStockMap, seedStockMap } from './commerce/catalog.js';
 import { addToCart, setCartQty, cartCount, cartSubtotal, checkoutCart, restoreCart } from './commerce/cart.js';
 import { formatRupees } from './commerce/pricing.js';
 import { newBillId, buildBill, renderBill } from './commerce/bill.js';
@@ -51,6 +52,7 @@ import { createReticle, reticleHitStable, RETICLE } from './ui/reticle.js';
 import { createBottomSheet } from './ui/bottomSheet.js';
 import { createPresetBar } from './ui/presetBar.js';
 import { createJoystick } from './ui/joystick.js';
+import { renderFallbackCatalog } from './ui/fallback.js';
 
 function supportsWebGL2() {
   const probe = document.createElement('canvas');
@@ -59,7 +61,14 @@ function supportsWebGL2() {
 
 function showFallback() {
   const fallback = document.getElementById('webgl-fallback');
-  if (fallback) fallback.hidden = false;
+  if (!fallback) return;
+  try {
+    const persisted = /** @type {{ stockMap?: unknown }} */ (createStorage().load());
+    renderFallbackCatalog(fallback, { stockMap: seedStockMap(persisted?.stockMap) });
+  } catch {
+    renderFallbackCatalog(fallback, { stockMap: initialStockMap() });
+  }
+  fallback.hidden = false;
 }
 
 /** @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer */
@@ -131,23 +140,6 @@ function greetingFor(name) {
   return name ? `नमस्ते, ${name}! पसलमा स्वागत छ।` : 'नमस्ते! पसलमा स्वागत छ।';
 }
 
-/** @param {unknown} raw @returns {Record<string, number>} persisted keys validated against the catalog */
-function seedStockMap(raw) {
-  const stockMap = initialStockMap();
-  if (raw === null || typeof raw !== 'object') return stockMap;
-  for (const [id, value] of Object.entries(raw)) {
-    try {
-      getSku(id);
-    } catch {
-      continue;
-    }
-    if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 99) {
-      stockMap[id] = value;
-    }
-  }
-  return stockMap;
-}
-
 const PICK = {
   maxDistance: 4,
   tapDistance: 24,
@@ -164,8 +156,14 @@ function boot() {
   telemetry.install();
   const inp = createInpMonitor(window);
   inp.install();
+  const deviceProfile = detectDeviceProfile(navigator, window.matchMedia.bind(window), {
+    width: window.innerWidth,
+    height: window.innerHeight,
+  });
+  const coarsePointer = deviceProfile.pointer === 'coarse';
+  const basePixelRatio = basePixelRatioFor(window.devicePixelRatio, deviceProfile.lowEnd);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(basePixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
@@ -185,6 +183,12 @@ function boot() {
   const scene = new THREE.Scene();
 
   const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+  const applyProjection = (/** @type {number} */ width, /** @type {number} */ height) => {
+    camera.aspect = width / height;
+    camera.fov = fovForViewport(deviceProfile.deviceClass, camera.aspect);
+    camera.updateProjectionMatrix();
+  };
+  applyProjection(window.innerWidth, window.innerHeight);
   const probe = createDebugProbe({ renderer, scene, camera, search: window.location.search });
   if (probe) {
     const handle = /** @type {any} */ (window).__sagarmatha;
@@ -224,7 +228,6 @@ function boot() {
   const peerFeed = createPeerFeed({ path: { from: [-4, 2.4], to: [6, 2.4], period: 20, phase: 0 }, seed: 7 });
   /** @type {import('./engine/avatar.js').AvatarSample[]} */
   const peerBuffer = [];
-  const basePixelRatio = Math.min(window.devicePixelRatio, 2);
   const governor = createPerfGovernor();
 
   /** @type {ReturnType<typeof createPostChain>} */
@@ -247,10 +250,13 @@ function boot() {
     stockMap,
     cartLines: restoreCart(persisted.cartArr, stockMap),
     fixtureStyle: styleFromParam(new URLSearchParams(window.location.search).get('style')),
+    device: deviceProfile,
   });
   store.subscribe((current) => {
     body.dataset.mode = current.mode;
   });
+  body.dataset.device = deviceProfile.deviceClass;
+  body.dataset.pointer = deviceProfile.pointer;
   store.subscribe((current) => {
     storage.save({
       visitorName: current.visitorName,
@@ -288,7 +294,6 @@ function boot() {
     reducedMotion,
   });
 
-  const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
   const guard = createPointerGuard(canvas, { maxTravelPx: coarsePointer ? COARSE_TRAVEL_PX : undefined });
 
   const highlight = new THREE.BoxHelper(products.proxies[0], 0xfbbf24);
@@ -558,20 +563,22 @@ function boot() {
         player.stepTurn(-dx * PLAYER.dragYawPerPixel);
       },
     });
-    const exploreDpad = createDpad(
-      body,
-      {
-        onDirection: (direction) => {
-          if (store.get().mode !== 'explore' || !player) return;
-          stopTour();
-          if (direction === 'up') player.stepForward(PLAYER.stepDistance);
-          else if (direction === 'down') player.stepForward(-PLAYER.stepDistance);
-          else if (direction === 'left') player.stepTurn(-PLAYER.stepTurn);
-          else player.stepTurn(PLAYER.stepTurn);
-        },
-      },
-      { labels: MOVE_LABELS, groupLabel: 'हिँड्ने नियन्त्रण · Movement' },
-    );
+    const exploreDpad = coarsePointer
+      ? createDpad(
+          body,
+          {
+            onDirection: (direction) => {
+              if (store.get().mode !== 'explore' || !player) return;
+              stopTour();
+              if (direction === 'up') player.stepForward(PLAYER.stepDistance);
+              else if (direction === 'down') player.stepForward(-PLAYER.stepDistance);
+              else if (direction === 'left') player.stepTurn(-PLAYER.stepTurn);
+              else player.stepTurn(PLAYER.stepTurn);
+            },
+          },
+          { labels: MOVE_LABELS, groupLabel: 'हिँड्ने नियन्त्रण · Movement' },
+        )
+      : null;
     const onInspectKey = (/** @type {KeyboardEvent} */ event) => {
       if (event.key !== 'e' && event.key !== 'E') return;
       if (store.get().mode !== 'explore' || inspector || !hoveredProductId) return;
@@ -579,18 +586,20 @@ function boot() {
       hoverTip.hide();
     };
     document.addEventListener('keydown', onInspectKey);
-    const exploreJoystick = createJoystick(body, {
-      onChange: (forward, strafe) => {
-        if (store.get().mode !== 'explore' || !player) return;
-        stopTour();
-        player.setMoveInput(forward, strafe);
-      },
-    });
+    const exploreJoystick = coarsePointer
+      ? createJoystick(body, {
+          onChange: (forward, strafe) => {
+            if (store.get().mode !== 'explore' || !player) return;
+            stopTour();
+            player.setMoveInput(forward, strafe);
+          },
+        })
+      : null;
     return () => {
       movementKeys.dispose();
       exploreDrag.dispose();
-      exploreDpad.dispose();
-      exploreJoystick.dispose();
+      if (exploreDpad) exploreDpad.dispose();
+      if (exploreJoystick) exploreJoystick.dispose();
       document.removeEventListener('keydown', onInspectKey);
     };
   }
@@ -690,7 +699,7 @@ function boot() {
       rig.setOrbit({ angle: orbit.angle, radius: clampOrbitRadius(radius) });
     },
   });
-  const dpad = createDpad(body, { onDirection: applyDirection });
+  const dpad = coarsePointer ? createDpad(body, { onDirection: applyDirection }) : null;
   const keyboard = createKeyboardControl(window, { onDirection: applyDirection });
   const drag = createDragStream(canvas, {
     onDrag: (dx, dy) => {
@@ -711,7 +720,7 @@ function boot() {
     const target = presetEntry?.position ?? ENTER_POSITION;
     theme.setMood(presetEntry?.mood ?? 'day');
     store.set({ mode: 'transition', visitorName: name });
-    dpad.dispose();
+    if (dpad) dpad.dispose();
     keyboard.dispose();
     drag.dispose();
     rig.beginTransition(/** @type {[number, number, number]} */ (target), presetEntry?.lookAt);
@@ -837,7 +846,7 @@ function boot() {
   hud.setCart(cartCount(store.get().cartLines), cartSubtotal(store.get().cartLines));
 
   const releaseControls = () => {
-    dpad.dispose();
+    if (dpad) dpad.dispose();
     keyboard.dispose();
     drag.dispose();
     guard.dispose();
@@ -869,14 +878,15 @@ function boot() {
     if (debugHud) debugHud.dispose();
     inp.uninstall();
     telemetry.uninstall();
+    disconnectResize();
     canvas.removeEventListener('pointermove', onPointerMove);
   };
   window.addEventListener('pagehide', releaseControls, { once: true });
 
   const disconnectResize = observeResize(canvas, ({ width, height }) => {
+    if (width <= 0 || height <= 0) return;
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    applyProjection(width, height);
     if (postChain) postChain.setSize(width, height);
   });
 
@@ -922,6 +932,7 @@ function boot() {
     const tierStep = governor.update(timeMs);
     if (tierStep >= 0) {
       renderer.setPixelRatio(basePixelRatio * governor.dpr());
+      theme.setShadowMapSize(shadowSizeForTier(governor.tier()));
       mountPost();
     }
     if (store.get().mode === 'explore') {

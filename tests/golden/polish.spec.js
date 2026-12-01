@@ -12,18 +12,17 @@ test('golden culture polish: mandala, windhorse lungta, atmosphere, d-pad', asyn
   await expect(page.locator('#scene')).toBeVisible();
   await expect(page.locator('#webgl-fallback')).toBeHidden();
 
-  await expect(page.locator('.dpad')).toBeVisible();
-  await expect(page.locator('.dpad-btn')).toHaveCount(4);
-  await expect(page.locator('.dpad-up')).toHaveAccessibleName('Zoom camera in');
+  await expect(page.locator('.dpad')).toHaveCount(0);
+  await expect(page.locator('.joystick')).toHaveCount(0);
 
   await page.waitForTimeout(2500);
   const fontReady = await page.evaluate(() => document.fonts.check('700 100px "Noto Sans Devanagari"'));
   expect(fontReady).toBe(true);
   const shotA = await page.screenshot({ path: 'test-results/golden-polish-a.png', fullPage: false });
 
-  await page.locator('.dpad-right').click();
-  await page.locator('.dpad-right').click();
-  await page.locator('.dpad-up').click();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
 
   await page.waitForTimeout(1800);
   const shotB = await page.screenshot({ path: 'test-results/golden-polish-b.png', fullPage: false });

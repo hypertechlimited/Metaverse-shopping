@@ -17,8 +17,15 @@ async function cameraPosition(page) {
   }));
 }
 
-test('golden presence — joystick mounts, click-to-move walks the nav path', async ({ page }) => {
+test('golden presence — joystick mounts, click-to-move walks the nav path', async ({ browser }) => {
   test.setTimeout(120_000);
+  const touchContext = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: 'reduce',
+  });
+  const page = await touchContext.newPage();
   /** @type {string[]} */
   const errors = [];
   page.on('console', (message) => {
@@ -53,4 +60,5 @@ test('golden presence — joystick mounts, click-to-move walks the nav path', as
 
   await page.screenshot({ path: 'test-results/golden-presence-path.png', fullPage: false });
   expect(errors).toEqual([]);
+  await touchContext.close();
 });

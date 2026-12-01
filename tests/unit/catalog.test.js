@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CATALOG, getSku, getVariant, variantPrice, initialStockMap } from '../../src/commerce/catalog.js';
+import { CATALOG, getSku, getVariant, variantPrice, initialStockMap, seedStockMap } from '../../src/commerce/catalog.js';
 
 const SPEC_TABLE = {
   'waiwai-5pack': [{ label: '5-pack', price: 95 }, { label: '12-pack', price: 220 }],
@@ -109,5 +109,34 @@ describe('catalog', () => {
       expect(sku.stock).toBeGreaterThanOrEqual(0);
       expect(sku.stock).toBeLessThanOrEqual(99);
     }
+  });
+});
+
+describe('seedStockMap — persisted persistence keys validated against the catalog', () => {
+  it('returns the initial catalog stock for null, non-object, and empty input', () => {
+    for (const raw of [null, undefined, 'garbage', 42, []]) {
+      expect(seedStockMap(raw)).toEqual(initialStockMap());
+    }
+  });
+
+  it('accepts integer overrides in the 0–99 range for known ids', () => {
+    const seeded = seedStockMap({ 'marsyangdi-rice-5kg': 10, 'gungdi-ghee': 0 });
+    expect(seeded['marsyangdi-rice-5kg']).toBe(10);
+    expect(seeded['gungdi-ghee']).toBe(0);
+    expect(seeded['nun-1kg']).toBe(initialStockMap()['nun-1kg']);
+  });
+
+  it('drops unknown ids and malformed values without mutating the catalog', () => {
+    const before = initialStockMap();
+    const seeded = seedStockMap({
+      'ghost-sku': 5,
+      'nun-1kg': 101,
+      'sakkhar-1kg': -1,
+      'besaar-200g': 1.5,
+      'khorsani-100g': '30',
+      'masyaura-250g': Number.NaN,
+    });
+    expect(seeded).toEqual(before);
+    expect(initialStockMap()['marsyangdi-rice-5kg']).toBe(24);
   });
 });
