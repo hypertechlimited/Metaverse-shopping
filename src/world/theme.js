@@ -231,6 +231,7 @@ export function buildTheme(scene, renderer) {
     sun.position.set(...config.sun.position);
     for (const spill of spills) {
       spill.light.intensity = config.spillIntensity * spill.baseIntensity;
+      spill.light.visible = config.spillIntensity > 0;
     }
     return true;
   }
