@@ -1,6 +1,6 @@
 # Realism & Expansion Research — Stack, Comparable Projects, Asset Pipeline, Environment Ambition
 
-Status: **research pass, binding decisions marked ⚖** (2026-12-03, deep web pass; supersedes nothing — extends `docs/ROADMAP.md` and `docs/M12-EXECUTION-PLAN.md`).
+Status: **research pass, binding decisions marked ⚖** (2026-12-03, deep web pass; supersedes nothing — extends `docs/ROADMAP.md` and `docs/M14-EXECUTION-PLAN.md`; upstream M12.5 (#23) landed the five authored hero GLBs + vendored GLTFLoader while this research was open — §3 narrows accordingly).
 Question answered: *what is our stack, what do the best comparable projects do, how do we create high-quality assets, how far can the environment realistically go, and what exactly do we ship?*
 
 ---
@@ -47,17 +47,17 @@ Evidence: three.js visual encyclopedia (pass order: *bloom after SSAO, before gr
 
 | Rung | Technique | Cost | Verdict |
 |---|---|---|---|
-| R1 | **GTAOPass** screen-space AO on the high tier (Poisson-denoised, half-res) | ~1 extra pass; needs vendoring `GTAOPass` into `vendor/three/addons/` with hash pin | **Adopt — M13.** Biggest visual win per byte; fixes the flat-crevice read the vision audits keep flagging. Low tier keeps the baked contact decals |
-| R2 | **Time-of-day as a system, not presets** — one `TimeOfDay` value drives sky palette, sun position, exposure, fog, window-light state continuously (M12's moods become stops on a dial) | Cheap — all existing levers | **Adopt — M13.** Culturally perfect: morning aarti → noon trade → dusk → Tihar night |
-| R3 | **Monsoon weather mode** — rain streak particles, wet-cobble treatment (roughness map swap + env intensity lift + clearcoat sheen), occasional lightning flash via one mood pulse | Particles + material swap, no new passes | **Adopt — M14.** Kathmandu without monsoon is incomplete; the rain-alley demo proves the technique in our exact stack |
-| R4 | **Reflections** — wet street via a single CubeCamera capture refreshed on mood/weather change (not per frame), brass/jar chrome via existing env | 1 cubemap render per change | **Adopt sparingly — M14.** Per-frame SSR/SSGI stays out (rough-surface SSGI is exponentially expensive — three.js forum SSGI thread) |
+| R1 | **GTAOPass** screen-space AO on the high tier (Poisson-denoised, half-res) | ~1 extra pass; needs vendoring `GTAOPass` into `vendor/three/addons/` with hash pin | **Adopt — M15.** Biggest visual win per byte; fixes the flat-crevice read the vision audits keep flagging. Low tier keeps the baked contact decals |
+| R2 | **Time-of-day as a system, not presets** — one `TimeOfDay` value drives sky palette, sun position, exposure, fog, window-light state continuously (M14's moods become stops on a dial) | Cheap — all existing levers | **Adopt — M15.** Culturally perfect: morning aarti → noon trade → dusk → Tihar night |
+| R3 | **Monsoon weather mode** — rain streak particles, wet-cobble treatment (roughness map swap + env intensity lift + clearcoat sheen), occasional lightning flash via one mood pulse | Particles + material swap, no new passes | **Adopt — M16.** Kathmandu without monsoon is incomplete; the rain-alley demo proves the technique in our exact stack |
+| R4 | **Reflections** — wet street via a single CubeCamera capture refreshed on mood/weather change (not per frame), brass/jar chrome via existing env | 1 cubemap render per change | **Adopt sparingly — M16.** Per-frame SSR/SSGI stays out (rough-surface SSGI is exponentially expensive — three.js forum SSGI thread) |
 | R5 | **Volumetric light shafts** — upgrade the additive-plane shafts to a raymarched god-ray pass on the high tier only (Heckel technique; depth-reconstructed, fog-modulated) | 1 half-res raymarch pass | **Defer to Phase A+** — the additive planes already sell the effect; the pass only matters with truly thick atmosphere |
-| R6 | **Authored hero meshes** (brass scale, gungdi, sacks, chiya, Pasale Dai) via §3 pipeline replacing box-built props | byte budget only | **Adopt — M13/M14**, drop-in via the factory contract |
+| R6 | **Authored hero meshes** (brass scale, gungdi, sacks, chiya, Pasale Dai) via §3 pipeline replacing box-built props | byte budget only | **Adopt — M15/M16**, drop-in via the factory contract (hero GLBs already shipped upstream in M12.5; props remain) |
 | R7 | SSGI / TRAA / motion blur (`0beqz/realism-effects`) | Heavy, desktop-only, unmaintained risk | **Never on the main line** — vision demos, not commerce UX |
 
 ## 5. WebGPU / TSL — why we hold the line
 
-2026 evidence: WebGPU covers ~70–84 % of page views but is still absent on Linux/Intel-Mac/Android Firefox; `WebGPURenderer` auto-falls back to WebGL2, **but EffectComposer-style passes are unsupported on the WebGPU backend** — our whole vendored post chain plus M12/M13 work would need a TSL node-post rewrite, and any un-ported custom shader silently runs the fallback (utsubo migration guide; IGC WebGPU guide; dubralex shipping notes). ⚖ **Decision: WebGL2 stays the only shipped renderer through M14.** TSL literacy is the prep item for Phase A+ (ROADMAP already demands the WebGL2 golden stays green forever — the evidence says that requirement is load-bearing, not conservative).
+2026 evidence: WebGPU covers ~70–84 % of page views but is still absent on Linux/Intel-Mac/Android Firefox; `WebGPURenderer` auto-falls back to WebGL2, **but EffectComposer-style passes are unsupported on the WebGPU backend** — our whole vendored post chain plus M14/M15 work would need a TSL node-post rewrite, and any un-ported custom shader silently runs the fallback (utsubo migration guide; IGC WebGPU guide; dubralex shipping notes). ⚖ **Decision: WebGL2 stays the only shipped renderer through M16.** TSL literacy is the prep item for Phase A+ (ROADMAP already demands the WebGL2 golden stays green forever — the evidence says that requirement is load-bearing, not conservative).
 
 ## 6. The main goal to ship
 
@@ -65,6 +65,6 @@ Evidence: three.js visual encyclopedia (pass order: *bloom after SSAO, before gr
 
 ## 7. Milestones this research produces
 
-- **M13 — Asset Pipeline & Time-of-Day** (planned): vendored `GTAOPass` + high-tier AO; `TimeOfDay` dial unifying day/dusk/night; first two authored hero GLBs through the Meshopt+KTX2 CI pipeline; payload test extended to assets.
-- **M14 — Monsoon & Reflections** (planned): rain streaks + wet-street treatment + lightning pulse; mood-refreshed CubeCamera street reflections; remaining authored props; monsoon golden spec.
-- Both defer to **M12 (Night Galli)**, which is already planned and stays next in line.
+- **M15 — Asset Pipeline & Time-of-Day** (planned): vendored `GTAOPass` + high-tier AO; `TimeOfDay` dial unifying day/dusk/night; Meshopt+KTX2 CI pipeline with per-asset byte budgets (hero GLBs themselves already shipped upstream in M12.5 as vertex-color GLBs — the pipeline step upgrades their transport); payload test extended to assets.
+- **M16 — Monsoon & Reflections** (planned): rain streaks + wet-street treatment + lightning pulse; mood-refreshed CubeCamera street reflections; remaining authored props; monsoon golden spec.
+- Both defer to **M14 (Night Galli, PR #25)**, which lands the night mood stop of the `TimeOfDay` dial first.
