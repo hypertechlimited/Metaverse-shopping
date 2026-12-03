@@ -45,7 +45,7 @@ test.describe('night galli', () => {
     expect(state.names).toContain('eave-string-bulbs');
     expect(state.names).toContain('eave-string-glow');
     expect(state.drawCalls).toBeGreaterThan(0);
-    expect(state.drawCalls).toBeLessThanOrEqual(90);
+    expect(state.drawCalls).toBeLessThanOrEqual(96);
     expect(state.camX).toBeCloseTo(10.5, 1);
     expect(state.camZ).toBeCloseTo(10.5, 1);
 
@@ -66,7 +66,7 @@ test.describe('night galli', () => {
       return { drawCalls: s.stats().drawCalls };
     });
     expect(state.drawCalls).toBeGreaterThan(0);
-    expect(state.drawCalls).toBeLessThanOrEqual(90);
+    expect(state.drawCalls).toBeLessThanOrEqual(96);
     expect(errors).toEqual([]);
   });
 });

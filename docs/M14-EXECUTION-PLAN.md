@@ -24,8 +24,8 @@ Add a third mood `night` — starry valley sky, moon key light, deep-indigo fog 
 - `world/facades.js` — 8 neighbor blocks ≥ 11.5 units out, **3 draw calls** (bodies, windows, roofs); windows merge into one dark `MeshStandardMaterial` (color `0x241409`, roughness 0.6, **no emissive**) — at night they read as dead holes.
 - `world/atmosphere.js` — one tungsten interior point light (intensity 9, distance 9) + dust motes; `world/culture.js` — diyo with layered-sine flicker mutating `light.intensity` and flame material per frame (the sanctioned animated-light precedent; zero allocation in the loop).
 - `engine/post.js` — bloom only on the high tier (strength 0.32 / radius 0.5 / threshold 0.82), **mood-unaware**; the low tier (CI SwiftShader, small phones) has no bloom, so night must read through emissive color alone, never through glow.
-- Budgets: `tests/golden/perf.spec.js` pins `DRAW_CALL_BUDGET = 90` (ledger 74 @ DPR-1 low tier → headroom 16); payload wire model 518 KB; `AGENTS.md` hard rules bind (layout is the single geometry truth, no comments, no render-loop allocation, dispose everything).
-- **Doc drift found:** `docs/TESTING.md` §Layer 4 still says "budget ≤ 80" while the test pins 90 — correct the doc inside M14 (one line, no behavior change).
+- Budgets: `tests/golden/perf.spec.js` pins `DRAW_CALL_BUDGET = 96` (ledger 91 @ DPR-1 with the hero mesh + night stage — the 96 raise was documented doc-first in upstream M12.5 but its `perf.spec.js` pin was left at 90; this milestone moves the pin); payload wire model 518 KB; `AGENTS.md` hard rules bind (layout is the single geometry truth, no comments, no render-loop allocation, dispose everything).
+- **Doc drift found:** `docs/TESTING.md` §Layer 4 said "budget ≤ 80" while tests pinned 90 (now 96) — corrected inside M14 (doc-only, no behavior change).
 
 ## 4. Design decisions (binding)
 
@@ -62,7 +62,7 @@ Add a third mood `night` — starry valley sky, moon key light, deep-indigo fog 
 - Draw-call budget test still green with the 4 added draws.
 
 **Golden (Playwright, vision-reviewed per `docs/TESTING.md`):**
-- `golden night`: open the `Night` preset — screenshot shows a star-and-moon sky, ≥ 3 neighbor houses with visibly lit windows (warm **and** cool tones), string lights on the eaves, readable (not black) shadows, zero console errors, draw calls ≤ 90. Reverting to `Dusk`/`Entrance` restores day-lit behavior (mood switch is lossless).
+- `golden night`: open the `Night` preset — screenshot shows a star-and-moon sky, ≥ 3 neighbor houses with visibly lit windows (warm **and** cool tones), string lights on the eaves, readable (not black) shadows, zero console errors, draw calls ≤ 96. Reverting to `Dusk`/`Entrance` restores day-lit behavior (mood switch is lossless).
 
 **Explicitly out of scope:** spotlight cones per window, light-cookie textures, WebGPU, rain/weather, any new runtime dependency, any file > 1 MB.
 
