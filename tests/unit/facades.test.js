@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { FACADES, facadesLayout, litWindowPlan, tvFlicker, TV_FLICKER } from '../../src/world/facades.js';
-import { OBSTACLES } from '../../src/world/layout.js';
+import { OBSTACLES, MOOD_LIGHT } from '../../src/world/layout.js';
 
 describe('galli facade stage', () => {
   const layout = facadesLayout();
@@ -106,5 +106,14 @@ describe('tv flicker', () => {
       expect(flicker).toBeLessThanOrEqual(TV_FLICKER.max);
     }
     expect(tvFlicker(0)).toBeCloseTo(tvFlicker(0), 10);
+  });
+});
+
+describe('mood-aware window dressing', () => {
+  it('dims the lit panes by day and opens them at night, never brighter than authored', () => {
+    expect(MOOD_LIGHT.day).toBeLessThan(MOOD_LIGHT.dusk);
+    expect(MOOD_LIGHT.dusk).toBeLessThan(MOOD_LIGHT.night);
+    expect(MOOD_LIGHT.night).toBeLessThanOrEqual(1);
+    expect(MOOD_LIGHT.day).toBeGreaterThan(0);
   });
 });

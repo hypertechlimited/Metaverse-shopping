@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { OBSTACLES, STREET } from './layout.js';
+import { OBSTACLES, STREET, MOOD_LIGHT } from './layout.js';
 import { ARCHITECTURE } from './architecture.js';
 import { THEME } from './theme.js';
 import { MANDALA } from './mandala.js';
@@ -350,7 +350,7 @@ export function stringLightPlan() {
  * Tihar string lights along both pedi eaves: merged wire, merged HDR bulbs
  * (vertex-color bloom feed), merged crossed glow quads — 3 draw calls.
  * @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer @param {{ reducedMotion?: boolean }} [options]
- * @returns {{ drawCallBudget: number, update: (t: number) => void }}
+ * @returns {{ drawCallBudget: number, update: (t: number) => void, setMood: (mood: 'day' | 'dusk' | 'night') => void }}
  */
 export function buildStringLights(scene, renderer, options = {}) {
   const reducedMotion = options.reducedMotion === true;
@@ -420,12 +420,20 @@ export function buildStringLights(scene, renderer, options = {}) {
   glowMesh.renderOrder = 3;
   scene.add(glowMesh);
 
+  /** @type {number} */
+  let moodFactor = MOOD_LIGHT.day;
+  glowMaterial.opacity = STRING_LIGHTS.glowOpacity * moodFactor;
+
   return {
     drawCallBudget: 3,
     update(t) {
-      glowMaterial.opacity = reducedMotion
-        ? STRING_LIGHTS.glowOpacity
-        : STRING_LIGHTS.glowOpacity * (1 + STRING_LIGHTS.shimmerAmp * Math.sin(t * STRING_LIGHTS.shimmerSpeed));
+      if (reducedMotion) return;
+      glowMaterial.opacity = STRING_LIGHTS.glowOpacity * moodFactor
+        * (1 + STRING_LIGHTS.shimmerAmp * Math.sin(t * STRING_LIGHTS.shimmerSpeed));
+    },
+    setMood(mood) {
+      moodFactor = MOOD_LIGHT[mood] ?? MOOD_LIGHT.day;
+      glowMaterial.opacity = STRING_LIGHTS.glowOpacity * moodFactor;
     },
   };
 }

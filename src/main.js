@@ -249,12 +249,15 @@ function boot() {
 
   /** @type {ReturnType<typeof createPostChain>} */
   let postChain = null;
+  /** @type {import('./world/layout.js').MoodName} */
+  let activeMood = 'day';
   const mountPost = () => {
     if (postChain) postChain.dispose();
     postChain = createPostChain(renderer, scene, camera, {
       width: window.innerWidth,
       height: window.innerHeight,
     });
+    if (postChain) postChain.setMoodBloom(activeMood);
   };
   mountPost();
 
@@ -569,7 +572,10 @@ function boot() {
 
   /** @param {import('./world/layout.js').MoodName} mood */
   function applyMood(mood) {
+    activeMood = mood;
     theme.setMood(mood);
+    facades.setMood(mood);
+    stringLights.setMood(mood);
     if (postChain) postChain.setMoodBloom(mood);
   }
 

@@ -95,6 +95,9 @@ export const NPC_PATHS = {
 
 /** @typedef {'day' | 'dusk' | 'night'} MoodName */
 
+/** Brightness factor for emissive street dressing (lit windows, string lights) per mood */
+export const MOOD_LIGHT = /** @type {Record<MoodName, number>} */ ({ day: 0.35, dusk: 0.75, night: 1 });
+
 /** @type {Array<{ name: string, position: [number, number, number], lookAt: [number, number, number], mood?: MoodName }>} */
 export const CAMERA_PRESETS = [
   { name: 'Entrance', position: [6.8, 2.9, 7.6], lookAt: [0, 1.2, 0] },

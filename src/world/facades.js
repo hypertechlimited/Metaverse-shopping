@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { makeArt, makeBump, makeTexture, drawZinc, drawPlaster } from './art.js';
+import { MOOD_LIGHT } from './layout.js';
 
 /** @typedef {'north' | 'south' | 'east' | 'west'} FacadeFacing */
 
@@ -126,7 +127,7 @@ function mergedOrThrow(parts) {
  * Bodies merged (vertex-color tones), windows merged, roofs merged,
  * lit panes merged (HDR vertex colors feed the bloom threshold) — 5 draw calls.
  * @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer @param {{ reducedMotion?: boolean }} [options]
- * @returns {{ drawCallBudget: number, update: (t: number) => void }}
+ * @returns {{ drawCallBudget: number, update: (t: number) => void, setMood: (mood: 'day' | 'dusk' | 'night') => void }}
  */
 export function buildFacades(scene, renderer, options = {}) {
   const reducedMotion = options.reducedMotion === true;
@@ -235,12 +236,20 @@ export function buildFacades(scene, renderer, options = {}) {
     scene.add(tvMesh);
   }
 
+  /** @type {number} */
+  let moodFactor = MOOD_LIGHT.day;
+  litMaterial.color.setScalar(moodFactor);
+
   return {
     drawCallBudget: 5,
     update(t) {
       if (!tvMesh) return;
       const flicker = reducedMotion ? TV_FLICKER.max : tvFlicker(t);
-      tvMaterial.color.setRGB(tvColor.r * flicker, tvColor.g * flicker, tvColor.b * flicker);
+      tvMaterial.color.setRGB(tvColor.r * flicker * moodFactor, tvColor.g * flicker * moodFactor, tvColor.b * flicker * moodFactor);
+    },
+    setMood(mood) {
+      moodFactor = MOOD_LIGHT[mood] ?? MOOD_LIGHT.day;
+      litMaterial.color.setScalar(moodFactor);
     },
   };
 }
