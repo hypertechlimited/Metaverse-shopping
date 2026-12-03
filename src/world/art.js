@@ -75,6 +75,31 @@ export const DUSK_SKY_COLORS = {
   puffFade: 'rgba(255, 200, 190, 0)',
 };
 
+export const NIGHT_SKY_COLORS = {
+  zenith: '#0a1220',
+  upper: '#16233d',
+  band: '#243250',
+  horizon: '#2a3550',
+  glow: '#3d4f74',
+  ground: '#0c0f18',
+  ridgeFar: 'rgba(46, 60, 96, 0.45)',
+  ridgeNear: '#10182a',
+  sunCore: '#f2f6ff',
+  sunHalo: 'rgba(190, 210, 255, 0)',
+  sunHaloMid: 'rgba(170, 195, 255, 0.35)',
+  sunHaloInner: 'rgba(222, 235, 255, 0.8)',
+  streak: 'rgba(200, 215, 255, 0.05)',
+  puff: 'rgba(190, 205, 240, 0.18)',
+  puffFade: 'rgba(190, 205, 240, 0)',
+};
+
+export const NIGHT_SKY = {
+  glowX: 0.24,
+  glowY: 0.3,
+  starCount: 140,
+  starYMax: 0.42,
+};
+
 export const SKY_CLOUDS = {
   streakYMin: 0.3,
   streakYSpread: 0.16,
@@ -95,10 +120,10 @@ function hash01(seed) {
 
 /** @typedef {typeof SKY_COLORS} SkyPalette */
 
-/** @param {CanvasRenderingContext2D} ctx @param {number} w @param {number} h @param {SkyPalette} colors */
-function drawSun(ctx, w, h, colors) {
-  const cx = w * SKY.glowX;
-  const cy = h * SKY.glowY;
+/** @param {CanvasRenderingContext2D} ctx @param {number} w @param {number} h @param {SkyPalette} colors @param {number} [glowX] @param {number} [glowY] */
+function drawSun(ctx, w, h, colors, glowX = SKY.glowX, glowY = SKY.glowY) {
+  const cx = w * glowX;
+  const cy = h * glowY;
   const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, w * SKY.haloRadius);
   halo.addColorStop(0, colors.sunHaloInner);
   halo.addColorStop(0.35, colors.sunHaloMid);
@@ -195,9 +220,25 @@ export function drawPlaster(ctx, w, h) {
   }
 }
 
-/** @param {CanvasRenderingContext2D} ctx @param {number} w @param {number} h */
-/** @param {CanvasRenderingContext2D} ctx @param {number} w @param {number} h @param {SkyPalette} [colors] */
-export function drawSky(ctx, w, h, colors = SKY_COLORS) {
+/** @param {CanvasRenderingContext2D} ctx @param {number} w @param {number} h @param {number} count @param {number} yMax */
+function drawStars(ctx, w, h, count, yMax) {
+  for (let i = 0; i < count; i++) {
+    const x = hash01(i * 17.13 + 1.7) * w;
+    const y = hash01(i * 31.7 + 9.2) * h * yMax;
+    const radius = 0.5 + hash01(i * 7.77 + 4.4) * 1.1;
+    ctx.globalAlpha = 0.22 + hash01(i * 3.31 + 6.1) * 0.6;
+    ctx.fillStyle = '#e8f0ff';
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** @param {CanvasRenderingContext2D} ctx @param {number} w @param {number} h @param {SkyPalette} [colors] @param {{ glowX?: number, glowY?: number, starCount?: number }} [options] */
+export function drawSky(ctx, w, h, colors = SKY_COLORS, options = {}) {
+  const glowX = options.glowX ?? SKY.glowX;
+  const glowY = options.glowY ?? SKY.glowY;
   const grad = ctx.createLinearGradient(0, 0, 0, h);
   grad.addColorStop(0, colors.zenith);
   grad.addColorStop(0.3, colors.upper);
@@ -208,9 +249,22 @@ export function drawSky(ctx, w, h, colors = SKY_COLORS) {
   grad.addColorStop(1, colors.ground);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
-  drawSun(ctx, w, h, colors);
+  if (options.starCount) drawStars(ctx, w, h, options.starCount, NIGHT_SKY.starYMax);
+  drawSun(ctx, w, h, colors, glowX, glowY);
   drawRidges(ctx, w, h, colors);
   drawClouds(ctx, w, h, colors);
+}
+
+export const GLOW_DOT = { size: 64, core: 'rgba(255, 236, 200, 0.9)', mid: 'rgba(255, 214, 150, 0.35)', edge: 'rgba(255, 210, 140, 0)' };
+
+/** @param {CanvasRenderingContext2D} ctx @param {number} w @param {number} h */
+export function drawGlowDot(ctx, w, h) {
+  const grad = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w * 0.5);
+  grad.addColorStop(0, GLOW_DOT.core);
+  grad.addColorStop(0.35, GLOW_DOT.mid);
+  grad.addColorStop(1, GLOW_DOT.edge);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
 }
 
 export const CONTACT_AO = { size: 256, inner: 'rgba(16, 10, 6, 0.55)', outer: 'rgba(16, 10, 6, 0)' };

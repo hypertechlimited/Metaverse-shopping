@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { THEME, MOODS, shadowCoversShop, contactDecals } from '../../src/world/theme.js';
+import { THEME, MOODS, shadowCoversShop, contactDecals, clampStyleOverlay, NIGHT_SPILLS } from '../../src/world/theme.js';
 import { OBSTACLES } from '../../src/world/layout.js';
-import { SKY_COLORS, DUSK_SKY_COLORS, SKY, SKY_RIDGE_LAYERS, CONTACT_AO } from '../../src/world/art.js';
+import { SKY_COLORS, DUSK_SKY_COLORS, NIGHT_SKY_COLORS, NIGHT_SKY, SKY, SKY_RIDGE_LAYERS, CONTACT_AO } from '../../src/world/art.js';
 
 describe('theme lighting rig', () => {
   it('locks exposure and keeps budgets inside the render plan', () => {
@@ -55,6 +55,49 @@ describe('theme lighting rig', () => {
     expect(SKY_RIDGE_LAYERS.length).toBe(2);
     expect(SKY.streakCount).toBeGreaterThan(4);
     expect(SKY.puffCount).toBeGreaterThan(2);
+  });
+
+  it('derives the night sky palette from the same slots as day', () => {
+    expect(Object.keys(NIGHT_SKY_COLORS).sort()).toEqual(Object.keys(SKY_COLORS).sort());
+    expect(NIGHT_SKY_COLORS.zenith).not.toBe(SKY_COLORS.zenith);
+    expect(NIGHT_SKY.glowX).toBeLessThan(0.5);
+    expect(NIGHT_SKY.glowX).not.toBe(SKY.glowX);
+    expect(NIGHT_SKY.starCount).toBeGreaterThanOrEqual(100);
+    expect(NIGHT_SKY.starYMax).toBeLessThan(0.5);
+  });
+});
+
+describe('night mood', () => {
+  it('exists and stays inside the render-plan grade bounds', () => {
+    expect(MOODS.night.exposure).toBeGreaterThan(0.7);
+    expect(MOODS.night.exposure).toBeLessThanOrEqual(1.2);
+    expect(MOODS.night.fogDensity).toBeLessThan(0.035);
+    expect(MOODS.night.environmentIntensity).toBeGreaterThanOrEqual(0.3);
+    expect(MOODS.night.environmentIntensity).toBeLessThanOrEqual(0.45);
+    expect(MOODS.night.sun.intensity).toBeLessThan(MOODS.dusk.sun.intensity);
+    expect(MOODS.night.hemisphere.intensity).toBeLessThan(MOODS.dusk.hemisphere.intensity);
+  });
+
+  it('is darker in every channel than dusk — night, not late dusk', () => {
+    expect(MOODS.night.exposure).toBeLessThan(MOODS.dusk.exposure);
+    expect(MOODS.night.fogDensity).toBeGreaterThan(MOODS.dusk.fogDensity);
+    expect(MOODS.night.environmentIntensity).toBeLessThan(MOODS.dusk.environmentIntensity);
+  });
+
+  it('keeps the spill lights few, dim, and far outside the shop walls', () => {
+    expect(NIGHT_SPILLS.length).toBeGreaterThanOrEqual(1);
+    expect(NIGHT_SPILLS.length).toBeLessThanOrEqual(3);
+    for (const spill of NIGHT_SPILLS) {
+      expect(Math.hypot(spill.position[0], spill.position[2])).toBeGreaterThanOrEqual(11);
+      expect(spill.intensity).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it('clamps the fixture style overlay so no style selection can turn night into day', () => {
+    const overlay = { sunIntensityBoost: 0.35, exposureBoost: 0.08 };
+    expect(clampStyleOverlay('night', overlay)).toEqual({ sunIntensityBoost: 0, exposureBoost: 0.02 });
+    expect(clampStyleOverlay('day', overlay)).toEqual(overlay);
+    expect(clampStyleOverlay('dusk', overlay)).toEqual(overlay);
   });
 });
 

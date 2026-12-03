@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { OBSTACLES, STREET } from './layout.js';
+import { OBSTACLES, STREET, MOOD_LIGHT } from './layout.js';
+import { ARCHITECTURE } from './architecture.js';
+import { THEME } from './theme.js';
 import { MANDALA } from './mandala.js';
-import { makeArt, makeTexture, drawBurlap, drawQrPattern } from './art.js';
+import { makeArt, makeTexture, drawBurlap, drawQrPattern, drawGlowDot, GLOW_DOT } from './art.js';
 
 export const PROPS = {
   counterTopHeight: 1.07,
@@ -311,6 +313,129 @@ export function buildProps(scene, renderer) {
   buildScatter(scene);
 
   return { drawCallBudget: PROPS_DRAW_CALL_BUDGET };
+}
+
+export const STRING_LIGHTS = {
+  bulbCount: 12,
+  sag: 0.09,
+  y: 2.3,
+  wireThickness: 0.012,
+  bulbRadius: 0.032,
+  glowSize: 0.24,
+  glowOpacity: 0.5,
+  shimmerAmp: 0.12,
+  shimmerSpeed: 1.7,
+  marigold: /** @type {[number, number, number]} */ ([1.6, 0.85, 0.3]),
+  warmBulb: /** @type {[number, number, number]} */ ([1.7, 1.3, 0.75]),
+};
+
+/**
+ * Pure eave-line plan for the string lights, derived from the same pedi-strip
+ * geometry as the contact decals — never hand-copied coordinates.
+ * @returns {Array<{ axis: 'x' | 'z', fixed: number, from: number, to: number }>}
+ */
+export function stringLightPlan() {
+  const back = OBSTACLES.find((box) => box.name === 'Back Brick Wall');
+  const left = OBSTACLES.find((box) => box.name === 'Left Brick Wall');
+  if (!back || !left) return [];
+  const depth = ARCHITECTURE.pediDepth;
+  const strip = THEME.contact.stripWidth;
+  return [
+    { axis: 'z', fixed: back.maxX + depth + strip / 2, from: back.minZ, to: left.maxZ + depth },
+    { axis: 'x', fixed: left.maxZ + depth + strip / 2, from: left.minX, to: back.maxX + depth },
+  ];
+}
+
+/**
+ * Tihar string lights along both pedi eaves: merged wire, merged HDR bulbs
+ * (vertex-color bloom feed), merged crossed glow quads — 3 draw calls.
+ * @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer @param {{ reducedMotion?: boolean }} [options]
+ * @returns {{ drawCallBudget: number, update: (t: number) => void, setMood: (mood: 'day' | 'dusk' | 'night') => void }}
+ */
+export function buildStringLights(scene, renderer, options = {}) {
+  const reducedMotion = options.reducedMotion === true;
+  const lines = stringLightPlan();
+  const wireParts = [];
+  const bulbParts = [];
+  const glowParts = [];
+  for (const line of lines) {
+    const length = line.to - line.from;
+    const wire = new THREE.BoxGeometry(
+      line.axis === 'x' ? length : STRING_LIGHTS.wireThickness,
+      STRING_LIGHTS.wireThickness,
+      line.axis === 'x' ? STRING_LIGHTS.wireThickness : length,
+    );
+    const wireCenter = line.from + length / 2;
+    wire.translate(
+      line.axis === 'x' ? wireCenter : line.fixed,
+      STRING_LIGHTS.y,
+      line.axis === 'x' ? line.fixed : wireCenter,
+    );
+    wireParts.push(wire);
+    for (let i = 0; i < STRING_LIGHTS.bulbCount; i++) {
+      const t = (i + 0.5) / STRING_LIGHTS.bulbCount;
+      const along = line.from + length * t;
+      const x = line.axis === 'x' ? along : line.fixed;
+      const z = line.axis === 'x' ? line.fixed : along;
+      const y = STRING_LIGHTS.y - STRING_LIGHTS.sag * Math.sin(Math.PI * t) - STRING_LIGHTS.bulbRadius;
+      const bulb = new THREE.SphereGeometry(STRING_LIGHTS.bulbRadius, 8, 6);
+      bulb.translate(x, y, z);
+      const tone = i % 2 === 0 ? STRING_LIGHTS.marigold : STRING_LIGHTS.warmBulb;
+      const bulbColors = new Float32Array(bulb.attributes.position.count * 3);
+      for (let v = 0; v < bulb.attributes.position.count; v++) {
+        bulbColors[v * 3] = tone[0];
+        bulbColors[v * 3 + 1] = tone[1];
+        bulbColors[v * 3 + 2] = tone[2];
+      }
+      bulb.setAttribute('color', new THREE.BufferAttribute(bulbColors, 3));
+      bulbParts.push(bulb);
+      for (const rotationY of [0, Math.PI / 2]) {
+        const glow = new THREE.PlaneGeometry(STRING_LIGHTS.glowSize, STRING_LIGHTS.glowSize);
+        glow.translate(x, y, z);
+        glow.rotateY(rotationY);
+        glowParts.push(glow);
+      }
+    }
+  }
+
+  const wireMaterial = new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.9 });
+  const wireMesh = new THREE.Mesh(mergedOrThrow(wireParts), wireMaterial);
+  wireMesh.name = 'eave-string-wire';
+  scene.add(wireMesh);
+  const bulbMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const bulbMesh = new THREE.Mesh(mergedOrThrow(bulbParts), bulbMaterial);
+  bulbMesh.name = 'eave-string-bulbs';
+  scene.add(bulbMesh);
+  const glowTexture = makeTexture(makeArt(GLOW_DOT.size, GLOW_DOT.size, drawGlowDot), renderer);
+  const glowMaterial = new THREE.MeshBasicMaterial({
+    map: glowTexture,
+    transparent: true,
+    opacity: STRING_LIGHTS.glowOpacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const glowMesh = new THREE.Mesh(mergedOrThrow(glowParts), glowMaterial);
+  glowMesh.name = 'eave-string-glow';
+  glowMesh.renderOrder = 3;
+  scene.add(glowMesh);
+
+  /** @type {number} */
+  let moodFactor = MOOD_LIGHT.day;
+  glowMaterial.opacity = STRING_LIGHTS.glowOpacity * moodFactor;
+
+  return {
+    drawCallBudget: 3,
+    update(t) {
+      if (reducedMotion) return;
+      glowMaterial.opacity = STRING_LIGHTS.glowOpacity * moodFactor
+        * (1 + STRING_LIGHTS.shimmerAmp * Math.sin(t * STRING_LIGHTS.shimmerSpeed));
+    },
+    setMood(mood) {
+      moodFactor = MOOD_LIGHT[mood] ?? MOOD_LIGHT.day;
+      glowMaterial.opacity = STRING_LIGHTS.glowOpacity * moodFactor;
+    },
+  };
 }
 
 export { PROP_NAMES };

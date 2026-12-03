@@ -36,7 +36,7 @@ import { buildArchitecture } from './world/architecture.js';
 import { buildCulture } from './world/culture.js';
 import { buildAripana } from './world/mandala.js';
 import { buildAtmosphere } from './world/atmosphere.js';
-import { buildProps } from './world/props.js';
+import { buildProps, buildStringLights } from './world/props.js';
 import { buildProducts } from './world/products.js';
 import { createProductAssetFactory } from './world/productAssets.js';
 import { heroSkuIds } from './world/assetContract.js';
@@ -210,12 +210,13 @@ function boot() {
   const theme = buildTheme(scene, renderer);
   buildShell(scene, renderer);
   buildArchitecture(scene, renderer);
-  buildFacades(scene, renderer);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const facades = buildFacades(scene, renderer, { reducedMotion });
   const culture = buildCulture(scene, renderer, { reducedMotion });
   buildAripana(scene, renderer);
   const atmosphere = buildAtmosphere(scene, renderer, { reducedMotion });
   buildProps(scene, renderer);
+  const stringLights = buildStringLights(scene, renderer, { reducedMotion });
   const products = buildProducts(scene, renderer, { heroSkuIds: new Set(heroSkuIds()) });
   const productAssets = createProductAssetFactory();
   productAssets
@@ -248,12 +249,15 @@ function boot() {
 
   /** @type {ReturnType<typeof createPostChain>} */
   let postChain = null;
+  /** @type {import('./world/layout.js').MoodName} */
+  let activeMood = 'day';
   const mountPost = () => {
     if (postChain) postChain.dispose();
     postChain = createPostChain(renderer, scene, camera, {
       width: window.innerWidth,
       height: window.innerHeight,
     });
+    if (postChain) postChain.setMoodBloom(activeMood);
   };
   mountPost();
 
@@ -566,12 +570,21 @@ function boot() {
     }
   };
 
+  /** @param {import('./world/layout.js').MoodName} mood */
+  function applyMood(mood) {
+    activeMood = mood;
+    theme.setMood(mood);
+    facades.setMood(mood);
+    stringLights.setMood(mood);
+    if (postChain) postChain.setMoodBloom(mood);
+  }
+
   /** @param {string} name */
   function beginFlight(name) {
     const preset = CAMERA_PRESETS.find((entry) => entry.name === name);
     if (!preset) return;
     if (store.get().mode !== 'explore') return;
-    theme.setMood(preset.mood ?? 'day');
+    applyMood(preset.mood ?? 'day');
     store.set({ mode: 'transition' });
     if (player) player.clearPath();
     const origin = /** @type {[number, number, number]} */ ([camera.position.x, camera.position.y, camera.position.z]);
@@ -816,7 +829,7 @@ function boot() {
       ? CAMERA_PRESETS.find((entry) => entry.name === preset)
       : undefined;
     const target = presetEntry?.position ?? ENTER_POSITION;
-    theme.setMood(presetEntry?.mood ?? 'day');
+    applyMood(presetEntry?.mood ?? 'day');
     store.set({ mode: 'transition', visitorName: name });
     if (dpad) dpad.dispose();
     keyboard.dispose();
@@ -1165,6 +1178,8 @@ function boot() {
       peer.setVisible(false);
     }
     culture.update(timeMs / 1000);
+    facades.update(timeMs / 1000);
+    stringLights.update(timeMs / 1000);
     atmosphere.update(timeMs / 1000);
     npcs.update(timeMs / 1000);
     if (player && store.get().mode === 'explore') player.apply(camera);

@@ -9,6 +9,7 @@ export const PRESET_BAR = {
     'Front Pedi': 'पेडी',
     Corner: 'कुनो',
     Overview: 'सबै',
+    Night: 'रात',
   },
   tourLabel: 'भ्रमण · Tour',
   tourStopLabel: 'रोक्नुहोस् · Stop',

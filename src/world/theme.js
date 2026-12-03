@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OBSTACLES } from './layout.js';
 import { ARCHITECTURE } from './architecture.js';
-import { makeArt, makeTexture, drawSky, drawContactAO, DUSK_SKY_COLORS } from './art.js';
+import { makeArt, makeTexture, drawSky, drawContactAO, DUSK_SKY_COLORS, NIGHT_SKY_COLORS, NIGHT_SKY } from './art.js';
 import { placedGeometry, mergedParts } from './merge.js';
 
 export const THEME = {
@@ -26,7 +26,14 @@ export const THEME = {
     shadowFar: 32,
   },
   contact: { size: 256, opacity: 0.55, y: 0.004, renderOrder: 2, margin: 0.28, stripWidth: 0.56 },
+  nightSpill: { distance: 7, decay: 2, y: 1.8 },
 };
+
+/** @type {Array<{ name: string, position: [number, number, number], color: number, intensity: number }>} */
+export const NIGHT_SPILLS = [
+  { name: 'North Spill', position: [-10.5, THEME.nightSpill.y, -13.8], color: 0xffc36b, intensity: 6 },
+  { name: 'West Spill', position: [-13.8, THEME.nightSpill.y, 2.6], color: 0x9fc0e8, intensity: 5 },
+];
 
 /**
  * @typedef {Object} MoodConfig
@@ -36,9 +43,10 @@ export const THEME = {
  * @property {number} environmentIntensity
  * @property {{ sky: number, ground: number, intensity: number }} hemisphere
  * @property {{ color: number, intensity: number, position: [number, number, number] }} sun
+ * @property {number} spillIntensity
  */
 
-/** @type {Record<'day' | 'dusk', MoodConfig>} */
+/** @type {Record<'day' | 'dusk' | 'night', MoodConfig>} */
 export const MOODS = {
   day: {
     exposure: THEME.exposure,
@@ -47,6 +55,7 @@ export const MOODS = {
     environmentIntensity: THEME.environmentIntensity,
     hemisphere: THEME.hemisphere,
     sun: { color: THEME.sun.color, intensity: THEME.sun.intensity, position: THEME.sun.position },
+    spillIntensity: 0,
   },
   dusk: {
     exposure: 1.0,
@@ -55,8 +64,32 @@ export const MOODS = {
     environmentIntensity: 0.5,
     hemisphere: { sky: 0x9a6fa0, ground: 0x40263c, intensity: 0.62 },
     sun: { color: 0xff9e66, intensity: 1.5, position: [9, 3.2, 10] },
+    spillIntensity: 0,
+  },
+  night: {
+    exposure: 0.9,
+    fogColor: 0x141a2e,
+    fogDensity: 0.03,
+    environmentIntensity: 0.38,
+    hemisphere: { sky: 0x31406b, ground: 0x0e0a12, intensity: 0.5 },
+    sun: { color: 0xa8c0ff, intensity: 0.55, position: [-6, 9, -4] },
+    spillIntensity: 1,
   },
 };
+
+/**
+ * Pure style-overlay clamp: fixture lighting boosts may not turn night into day.
+ * @param {'day' | 'dusk' | 'night'} mood
+ * @param {{ sunIntensityBoost: number, exposureBoost: number }} overlay
+ * @returns {{ sunIntensityBoost: number, exposureBoost: number }}
+ */
+export function clampStyleOverlay(mood, overlay) {
+  if (mood !== 'night') return overlay;
+  return {
+    sunIntensityBoost: 0,
+    exposureBoost: Math.min(overlay.exposureBoost, 0.02),
+  };
+}
 
 /** Shadow-extent guard: the directional frustum must cover the whole shop footprint. @param {number} extent @returns {boolean} */
 export function shadowCoversShop(extent) {
@@ -108,6 +141,8 @@ export function buildTheme(scene, renderer) {
   const skies = {
     day: skyState(makeArt(THEME.skyWidth, THEME.skyHeight, drawSky)),
     dusk: skyState(makeArt(THEME.skyWidth, THEME.skyHeight, (ctx, w, h) => drawSky(ctx, w, h, DUSK_SKY_COLORS))),
+    night: skyState(makeArt(THEME.skyWidth, THEME.skyHeight, (ctx, w, h) =>
+      drawSky(ctx, w, h, NIGHT_SKY_COLORS, { glowX: NIGHT_SKY.glowX, glowY: NIGHT_SKY.glowY, starCount: NIGHT_SKY.starCount }))),
   };
   pmrem.dispose();
   scene.fog = new THREE.FogExp2(MOODS.day.fogColor, MOODS.day.fogDensity);
@@ -154,6 +189,14 @@ export function buildTheme(scene, renderer) {
   decalMesh.renderOrder = THEME.contact.renderOrder;
   scene.add(decalMesh);
 
+  const spills = NIGHT_SPILLS.map((spill) => {
+    const light = new THREE.PointLight(spill.color, 0, THEME.nightSpill.distance, THEME.nightSpill.decay);
+    light.position.set(...spill.position);
+    light.castShadow = false;
+    scene.add(light);
+    return { light, baseIntensity: spill.intensity };
+  });
+
   /** @type {MoodName} */
   let currentMood = 'day';
   /** @type {import('./fixtureStyles.js').FixtureTokens['light'] | null} */
@@ -169,7 +212,11 @@ export function buildTheme(scene, renderer) {
 
   /** @param {MoodConfig} config @returns {boolean} */
   function applyMood(config) {
-    renderer.toneMappingExposure = config.exposure + (styleOverlay?.exposureBoost ?? 0);
+    const overlay = clampStyleOverlay(currentMood, {
+      sunIntensityBoost: styleOverlay?.sunIntensityBoost ?? 0,
+      exposureBoost: styleOverlay?.exposureBoost ?? 0,
+    });
+    renderer.toneMappingExposure = config.exposure + overlay.exposureBoost;
     scene.background = skies[currentMood].texture;
     scene.environment = skies[currentMood].envMap;
     scene.environmentIntensity = config.environmentIntensity;
@@ -180,8 +227,12 @@ export function buildTheme(scene, renderer) {
     hemisphere.groundColor.set(config.hemisphere.ground);
     hemisphere.intensity = config.hemisphere.intensity;
     sun.color.set(styleOverlay?.sunColor ?? config.sun.color);
-    sun.intensity = config.sun.intensity + (styleOverlay?.sunIntensityBoost ?? 0);
+    sun.intensity = config.sun.intensity + overlay.sunIntensityBoost;
     sun.position.set(...config.sun.position);
+    for (const spill of spills) {
+      spill.light.intensity = config.spillIntensity * spill.baseIntensity;
+      spill.light.visible = config.spillIntensity > 0;
+    }
     return true;
   }
 
@@ -216,6 +267,7 @@ export function buildTheme(scene, renderer) {
       aoMaterial.dispose();
       aoTexture.dispose();
       scene.remove(hemisphere, sun, sun.target);
+      for (const spill of spills) scene.remove(spill.light);
       scene.environment = null;
       scene.background = null;
       scene.fog = null;
