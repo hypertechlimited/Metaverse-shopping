@@ -37,6 +37,8 @@ import { buildAripana } from './world/mandala.js';
 import { buildAtmosphere } from './world/atmosphere.js';
 import { buildProps } from './world/props.js';
 import { buildProducts } from './world/products.js';
+import { createProductAssetFactory } from './world/productAssets.js';
+import { heroSkuIds } from './world/assetContract.js';
 import { buildShelfTags } from './world/shelfTags.js';
 import { applyFixtureStyle } from './world/fixtures.js';
 import { fixtureTokensFor, styleFromParam } from './world/fixtureStyles.js';
@@ -213,7 +215,14 @@ function boot() {
   buildAripana(scene, renderer);
   const atmosphere = buildAtmosphere(scene, renderer, { reducedMotion });
   buildProps(scene, renderer);
-  const products = buildProducts(scene, renderer);
+  const products = buildProducts(scene, renderer, { heroSkuIds: new Set(heroSkuIds()) });
+  const productAssets = createProductAssetFactory();
+  productAssets
+    .load()
+    .then(() => {
+      products.applyHeroAssets(productAssets);
+    })
+    .catch(() => {});
   const shelfTags = buildShelfTags(scene, renderer);
   const npcs = buildNpcs(scene, renderer);
 
@@ -579,6 +588,24 @@ function boot() {
   function flyToPreset(name) {
     stopTour();
     beginFlight(name);
+  }
+
+  /** @param {[number, number, number]} position @param {[number, number, number]} lookAt */
+  function flyToPosition(position, lookAt) {
+    stopTour();
+    if (store.get().mode !== 'explore') return;
+    theme.setMood('day');
+    store.set({ mode: 'transition' });
+    if (player) player.clearPath();
+    const origin = /** @type {[number, number, number]} */ ([camera.position.x, camera.position.y, camera.position.z]);
+    rig.beginTransition(position, lookAt, {
+      position: origin,
+      lookAt: player ? player.lookAtPoint() : [...lookAt],
+    });
+  }
+  if (probe) {
+    const handle = /** @type {any} */ (window).__sagarmatha;
+    if (handle) handle.flyTo = flyToPosition;
   }
 
   function toggleTour() {
@@ -1023,6 +1050,7 @@ function boot() {
     window.removeEventListener('pointercancel', onCanvasUp);
     presetBar.dispose();
     products.dispose();
+    productAssets.dispose();
     shelfTags.dispose();
     if (fixtureHandle) fixtureHandle.dispose();
     npcs.dispose();
