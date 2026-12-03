@@ -1,6 +1,8 @@
 /**
  * Product inspector — DOM modal fed by catalog data (the 3D raycast path
- * attaches to it in M4). Esc closes; focus returns to the drawer.
+ * attaches to it in M4). Esc closes; focus returns to the drawer. M13 adds
+ * checkout depth: a qty stepper clamped to what the shelf minus the jhola
+ * still allows, available (not shelf) stock, and a jhola-committed note.
  */
 
 import { formatRupees } from '../commerce/pricing.js';
@@ -10,14 +12,15 @@ import { formatRupees } from '../commerce/pricing.js';
  * @param {object} spec
  * @param {import('../commerce/catalog.js').Sku} spec.sku
  * @param {number} spec.vIdx
- * @param {number} spec.stock
+ * @param {number} spec.available units still addable (shelf stock − jhola committed, all variants)
+ * @param {number} spec.inJhola units of this SKU already committed across all variant lines
  * @param {string} spec.image
  * @param {() => void} spec.onClose
- * @param {(sku: import('../commerce/catalog.js').Sku, vIdx: number) => boolean} spec.onAdd
+ * @param {(sku: import('../commerce/catalog.js').Sku, vIdx: number, qty: number) => boolean} spec.onAdd
  * @param {(sku: import('../commerce/catalog.js').Sku) => void} spec.onLocate
  * @returns {{ dispose: () => void }}
  */
-export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd, onLocate }) {
+export function createInspector(host, { sku, vIdx, available, inJhola, image, onClose, onAdd, onLocate }) {
   const overlay = document.createElement('div');
   overlay.className = 'inspector';
   overlay.setAttribute('role', 'dialog');
@@ -76,10 +79,55 @@ export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd,
   priceEl.textContent = formatRupees(sku.variants[selected].price);
   card.appendChild(priceEl);
 
+  let stock = available;
+  let committed = inJhola;
   const stockEl = document.createElement('p');
   stockEl.className = 'inspector-stock';
-  stockEl.textContent = stock > 0 ? `स्टक ${stock}` : 'सकियो · Sold out';
-  card.appendChild(stockEl);
+  const jholaEl = document.createElement('p');
+  jholaEl.className = 'inspector-jhola';
+  const renderStock = () => {
+    stockEl.textContent = stock > 0 ? `स्टक ${stock}` : 'सकियो · Sold out';
+    jholaEl.textContent = committed > 0 ? `झोलामा ${committed}` : '';
+  };
+  renderStock();
+  card.append(stockEl, jholaEl);
+
+  const qtyRow = document.createElement('div');
+  qtyRow.className = 'inspector-qty-row';
+  const qtyLabel = document.createElement('span');
+  qtyLabel.className = 'inspector-qty-label';
+  qtyLabel.textContent = 'परिमाण · Qty';
+  const minusBtn = document.createElement('button');
+  minusBtn.type = 'button';
+  minusBtn.className = 'inspector-qty-step';
+  minusBtn.setAttribute('aria-label', `कम गर्नुहोस् · Less ${sku.nameEn}`);
+  minusBtn.textContent = '−';
+  const qtyEl = document.createElement('span');
+  qtyEl.className = 'inspector-qty';
+  const plusBtn = document.createElement('button');
+  plusBtn.type = 'button';
+  plusBtn.className = 'inspector-qty-step';
+  plusBtn.setAttribute('aria-label', `बढी गर्नुहोस् · More ${sku.nameEn}`);
+  plusBtn.textContent = '+';
+  let qty = 1;
+  const renderQty = () => {
+    qtyEl.textContent = String(qty);
+    minusBtn.disabled = qty <= 1;
+    plusBtn.disabled = qty >= stock;
+  };
+  const stepQty = (/** @type {number} */ delta) => {
+    const next = Math.min(Math.max(qty + delta, 1), Math.max(stock, 1));
+    if (next === qty) return;
+    qty = next;
+    renderQty();
+  };
+  const handleMinus = () => stepQty(-1);
+  const handlePlus = () => stepQty(1);
+  minusBtn.addEventListener('click', handleMinus);
+  plusBtn.addEventListener('click', handlePlus);
+  qtyRow.append(qtyLabel, minusBtn, qtyEl, plusBtn);
+  renderQty();
+  card.appendChild(qtyRow);
 
   const actions = document.createElement('div');
   actions.className = 'inspector-actions';
@@ -96,8 +144,16 @@ export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd,
   addBtn.textContent = 'झोलामा थप्नुहोस् · Add to jhola';
   addBtn.disabled = stock <= 0;
   const add = () => {
-    const ok = onAdd(sku, selected);
+    const ok = onAdd(sku, selected, qty);
     addBtn.classList.toggle('is-blocked', !ok);
+    if (ok) {
+      stock = Math.max(0, stock - qty);
+      committed += qty;
+      qty = Math.min(qty, Math.max(stock, 1));
+      renderStock();
+      renderQty();
+      addBtn.disabled = stock <= 0;
+    }
   };
   addBtn.addEventListener('click', add);
   actions.appendChild(addBtn);
@@ -130,6 +186,8 @@ export function createInspector(host, { sku, vIdx, stock, image, onClose, onAdd,
       closeBtn.removeEventListener('click', handleClose);
       addBtn.removeEventListener('click', add);
       locateBtn.removeEventListener('click', locate);
+      minusBtn.removeEventListener('click', handleMinus);
+      plusBtn.removeEventListener('click', handlePlus);
       overlay.remove();
     },
   };

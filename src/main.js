@@ -24,7 +24,8 @@ import { buildPeer } from './world/peer.js';
 import { createTour } from './engine/tour.js';
 import { createBell } from './engine/audio.js';
 import { getSku, getVariant, initialStockMap, seedStockMap } from './commerce/catalog.js';
-import { addToCart, setCartQty, cartCount, cartSubtotal, checkoutCart, restoreCart } from './commerce/cart.js';
+import { addToCart, setCartQty, removeFromCart, cartCount, cartSubtotal, checkoutCart, restoreCart } from './commerce/cart.js';
+import { availableFor, switchVariant } from './commerce/cartDepth.js';
 import { formatRupees } from './commerce/pricing.js';
 import { newBillId, buildBill, renderBill } from './commerce/bill.js';
 import { initialMovements, restockMovement, saleMovements, sanitizeMovements } from './commerce/ledger.js';
@@ -875,13 +876,18 @@ function boot() {
 
   const openInspector = (/** @type {import('./commerce/catalog.js').Sku} */ sku, /** @type {number} */ vIdx) => {
     closeInspector();
+    let committed = 0;
+    for (const line of store.get().cartLines) {
+      if (line.id === sku.id) committed += line.qty;
+    }
     inspector = createInspector(body, {
       sku,
       vIdx,
-      stock: store.get().stockMap[sku.id] ?? 0,
+      available: availableFor(store.get().cartLines, store.get().stockMap, sku.id),
+      inJhola: committed,
       image: imageFor(sku.id),
       onClose: closeInspector,
-      onAdd: (target, targetVIdx) => runAdd(target.id, targetVIdx, 1),
+      onAdd: (target, targetVIdx, qty) => runAdd(target.id, targetVIdx, qty),
       onLocate: runLocate,
     });
   };
@@ -901,6 +907,17 @@ function boot() {
     const line = store.get().cartLines.find((entry) => entry.id === id && entry.vIdx === vIdx);
     if (!line) return;
     const result = setCartQty(store.get().cartLines, store.get().stockMap, id, vIdx, line.qty - 1);
+    if (result.ok) store.set({ cartLines: result.lines });
+  };
+
+  const runRemove = (/** @type {string} */ id, /** @type {number} */ vIdx) => {
+    if (!store.get().cartLines.some((entry) => entry.id === id && entry.vIdx === vIdx)) return;
+    store.set({ cartLines: removeFromCart(store.get().cartLines, id, vIdx) });
+  };
+
+  const runSwitchVariant = (/** @type {string} */ id, /** @type {number} */ fromVIdx, /** @type {number} */ toVIdx) => {
+    if (fromVIdx === toVIdx) return;
+    const result = switchVariant(store.get().cartLines, store.get().stockMap, id, fromVIdx, toVIdx);
     if (result.ok) store.set({ cartLines: result.lines });
   };
 
@@ -993,10 +1010,12 @@ function boot() {
     : null;
   const drawer = createCatalogDrawer(body, {
     getLines: () => store.get().cartLines,
-    stockOf: (id) => store.get().stockMap[id] ?? 0,
+    availableOf: (id) => availableFor(store.get().cartLines, store.get().stockMap, id),
     imageFor,
     onAdd: runAdd,
     onDecrement: runDecrement,
+    onRemove: runRemove,
+    onSwitchVariant: runSwitchVariant,
     onInspect: openInspector,
     onCheckout: runCheckout,
   });
