@@ -13,6 +13,7 @@ import { createPlayer, PLAYER } from './engine/player.js';
 import { buildNavGrid, findPath } from './engine/nav.js';
 import { createPerfGovernor } from './engine/perfGovernor.js';
 import { detectDeviceProfile, fovForViewport, basePixelRatioFor, shadowSizeForTier } from './engine/device.js';
+import { locateSku } from './engine/locator.js';
 import { createDebugProbe } from './engine/debugProbe.js';
 import { createTelemetry } from './engine/telemetry.js';
 import { createInpMonitor } from './engine/inp.js';
@@ -23,7 +24,8 @@ import { buildPeer } from './world/peer.js';
 import { createTour } from './engine/tour.js';
 import { createBell } from './engine/audio.js';
 import { getSku, getVariant, initialStockMap, seedStockMap } from './commerce/catalog.js';
-import { addToCart, setCartQty, cartCount, cartSubtotal, checkoutCart, restoreCart } from './commerce/cart.js';
+import { addToCart, setCartQty, removeFromCart, cartCount, cartSubtotal, checkoutCart, restoreCart } from './commerce/cart.js';
+import { availableFor, switchVariant } from './commerce/cartDepth.js';
 import { formatRupees } from './commerce/pricing.js';
 import { newBillId, buildBill, renderBill } from './commerce/bill.js';
 import { initialMovements, restockMovement, saleMovements, sanitizeMovements } from './commerce/ledger.js';
@@ -36,6 +38,8 @@ import { buildAripana } from './world/mandala.js';
 import { buildAtmosphere } from './world/atmosphere.js';
 import { buildProps } from './world/props.js';
 import { buildProducts } from './world/products.js';
+import { createProductAssetFactory } from './world/productAssets.js';
+import { heroSkuIds } from './world/assetContract.js';
 import { buildShelfTags } from './world/shelfTags.js';
 import { applyFixtureStyle } from './world/fixtures.js';
 import { fixtureTokensFor, styleFromParam } from './world/fixtureStyles.js';
@@ -57,6 +61,7 @@ import { createBottomSheet } from './ui/bottomSheet.js';
 import { createPresetBar } from './ui/presetBar.js';
 import { createJoystick } from './ui/joystick.js';
 import { renderFallbackCatalog } from './ui/fallback.js';
+import { normalizeLang, nextLangMode } from './ui/lang.js';
 
 function supportsWebGL2() {
   const probe = document.createElement('canvas');
@@ -211,7 +216,14 @@ function boot() {
   buildAripana(scene, renderer);
   const atmosphere = buildAtmosphere(scene, renderer, { reducedMotion });
   buildProps(scene, renderer);
-  const products = buildProducts(scene, renderer);
+  const products = buildProducts(scene, renderer, { heroSkuIds: new Set(heroSkuIds()) });
+  const productAssets = createProductAssetFactory();
+  productAssets
+    .load()
+    .then(() => {
+      products.applyHeroAssets(productAssets);
+    })
+    .catch(() => {});
   const shelfTags = buildShelfTags(scene, renderer);
   const npcs = buildNpcs(scene, renderer);
 
@@ -247,7 +259,7 @@ function boot() {
 
   const storage = createStorage();
   const archive = createArchive();
-  const persisted = /** @type {{ visitorName: string, stockMap: Record<string, number>, cartArr: Array<{ id: string, vIdx: number, qty: number }> }} */ (storage.load());
+  const persisted = /** @type {{ visitorName: string, stockMap: Record<string, number>, cartArr: Array<{ id: string, vIdx: number, qty: number }>, lang?: string }} */ (storage.load());
   const stockMap = seedStockMap(persisted.stockMap);
   /** @type {import('./commerce/ledger.js').Movement[]} */
   const emptyMovements = [];
@@ -262,6 +274,7 @@ function boot() {
     device: deviceProfile,
     movements: emptyMovements,
     bills: emptyBills,
+    lang: normalizeLang(persisted.lang),
   });
 
   /** @returns {Record<string, number>} freshly seeded stock from shared localStorage */
@@ -288,7 +301,12 @@ function boot() {
       visitorName: current.visitorName,
       stockMap: current.stockMap,
       cartArr: current.cartLines,
+      lang: current.lang,
     });
+  });
+  body.dataset.lang = store.get().lang;
+  store.subscribe((current) => {
+    body.dataset.lang = current.lang;
   });
   store.subscribe((current) => {
     products.setStock(current.stockMap);
@@ -344,6 +362,23 @@ function boot() {
   const highlight = new THREE.BoxHelper(products.proxies[0], 0xfbbf24);
   highlight.visible = false;
   scene.add(highlight);
+
+  const locatorBeacon = new THREE.Group();
+  locatorBeacon.name = 'shelf-locator-beacon';
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.24, 0.34, 32),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+  );
+  beaconRing.rotation.x = -Math.PI / 2;
+  const beaconBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.025, 1.7, 8, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.4, depthWrite: false }),
+  );
+  beaconBeam.position.y = 0.85;
+  locatorBeacon.add(beaconRing, beaconBeam);
+  locatorBeacon.visible = false;
+  scene.add(locatorBeacon);
+  let beaconUntil = 0;
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
@@ -554,6 +589,24 @@ function boot() {
   function flyToPreset(name) {
     stopTour();
     beginFlight(name);
+  }
+
+  /** @param {[number, number, number]} position @param {[number, number, number]} lookAt */
+  function flyToPosition(position, lookAt) {
+    stopTour();
+    if (store.get().mode !== 'explore') return;
+    theme.setMood('day');
+    store.set({ mode: 'transition' });
+    if (player) player.clearPath();
+    const origin = /** @type {[number, number, number]} */ ([camera.position.x, camera.position.y, camera.position.z]);
+    rig.beginTransition(position, lookAt, {
+      position: origin,
+      lookAt: player ? player.lookAtPoint() : [...lookAt],
+    });
+  }
+  if (probe) {
+    const handle = /** @type {any} */ (window).__sagarmatha;
+    if (handle) handle.flyTo = flyToPosition;
   }
 
   function toggleTour() {
@@ -804,15 +857,38 @@ function boot() {
       inspector = null;
     }
   };
+  const runLocate = (/** @type {import('./commerce/catalog.js').Sku} */ sku) => {
+    closeInspector();
+    const origin = player
+      ? [player.getX(), player.getZ()]
+      : [camera.position.x, camera.position.z];
+    const located = locateSku(sku.id, origin[0], origin[1]);
+    locatorBeacon.position.set(located.spot[0], located.spot[1] + 0.03, located.spot[2]);
+    locatorBeacon.visible = true;
+    beaconUntil = performance.now() + 6000;
+    createToast(body, `${sku.nameNp} → ${located.zoneNp} · ${located.distanceM} m · ${located.directionNp} (${located.directionEn})`);
+    const proxy = proxyFor(sku.id);
+    if (player && proxy) {
+      const path = findPath(navGrid, [player.getX(), player.getZ()], standPoint(proxy));
+      if (path) player.setPath(path);
+    }
+  };
+
   const openInspector = (/** @type {import('./commerce/catalog.js').Sku} */ sku, /** @type {number} */ vIdx) => {
     closeInspector();
+    let committed = 0;
+    for (const line of store.get().cartLines) {
+      if (line.id === sku.id) committed += line.qty;
+    }
     inspector = createInspector(body, {
       sku,
       vIdx,
-      stock: store.get().stockMap[sku.id] ?? 0,
+      available: availableFor(store.get().cartLines, store.get().stockMap, sku.id),
+      inJhola: committed,
       image: imageFor(sku.id),
       onClose: closeInspector,
-      onAdd: (target, targetVIdx) => runAdd(target.id, targetVIdx, 1),
+      onAdd: (target, targetVIdx, qty) => runAdd(target.id, targetVIdx, qty),
+      onLocate: runLocate,
     });
   };
 
@@ -831,6 +907,17 @@ function boot() {
     const line = store.get().cartLines.find((entry) => entry.id === id && entry.vIdx === vIdx);
     if (!line) return;
     const result = setCartQty(store.get().cartLines, store.get().stockMap, id, vIdx, line.qty - 1);
+    if (result.ok) store.set({ cartLines: result.lines });
+  };
+
+  const runRemove = (/** @type {string} */ id, /** @type {number} */ vIdx) => {
+    if (!store.get().cartLines.some((entry) => entry.id === id && entry.vIdx === vIdx)) return;
+    store.set({ cartLines: removeFromCart(store.get().cartLines, id, vIdx) });
+  };
+
+  const runSwitchVariant = (/** @type {string} */ id, /** @type {number} */ fromVIdx, /** @type {number} */ toVIdx) => {
+    if (fromVIdx === toVIdx) return;
+    const result = switchVariant(store.get().cartLines, store.get().stockMap, id, fromVIdx, toVIdx);
     if (result.ok) store.set({ cartLines: result.lines });
   };
 
@@ -904,9 +991,14 @@ function boot() {
   });
 
   const hudHost = document.getElementById('hud');
+  const runLangToggle = () => {
+    store.set({ lang: nextLangMode(store.get().lang) });
+  };
+
   const hud = createHud(/** @type {HTMLElement} */ (hudHost), {
     onCartClick: () => drawer.open(),
     onStockClick: () => stockRoom.open(),
+    onLangClick: runLangToggle,
   });
   const debugHud = probe
     ? createDebugHud(/** @type {HTMLElement} */ (hudHost), {
@@ -918,10 +1010,12 @@ function boot() {
     : null;
   const drawer = createCatalogDrawer(body, {
     getLines: () => store.get().cartLines,
-    stockOf: (id) => store.get().stockMap[id] ?? 0,
+    availableOf: (id) => availableFor(store.get().cartLines, store.get().stockMap, id),
     imageFor,
     onAdd: runAdd,
     onDecrement: runDecrement,
+    onRemove: runRemove,
+    onSwitchVariant: runSwitchVariant,
     onInspect: openInspector,
     onCheckout: runCheckout,
   });
@@ -944,8 +1038,10 @@ function boot() {
   });
   store.subscribe((current) => {
     hud.setCart(cartCount(current.cartLines), cartSubtotal(current.cartLines));
+    hud.setLang(current.lang);
   });
   hud.setCart(cartCount(store.get().cartLines), cartSubtotal(store.get().cartLines));
+  hud.setLang(store.get().lang);
 
   const releaseControls = () => {
     if (dpad) dpad.dispose();
@@ -973,12 +1069,18 @@ function boot() {
     window.removeEventListener('pointercancel', onCanvasUp);
     presetBar.dispose();
     products.dispose();
+    productAssets.dispose();
     shelfTags.dispose();
     if (fixtureHandle) fixtureHandle.dispose();
     npcs.dispose();
     peer.dispose();
     scene.remove(highlight);
     highlight.dispose();
+    scene.remove(locatorBeacon);
+    beaconRing.geometry.dispose();
+    /** @type {THREE.MeshBasicMaterial} */ (beaconRing.material).dispose();
+    beaconBeam.geometry.dispose();
+    /** @type {THREE.MeshBasicMaterial} */ (beaconBeam.material).dispose();
     if (probe) probe.dispose();
     if (debugHud) debugHud.dispose();
     inp.uninstall();
@@ -1033,6 +1135,14 @@ function boot() {
   function render(timeMs) {
     if (debugHud) debugHud.update(timeMs);
     if (probe) probe.beginFrame();
+    if (locatorBeacon.visible) {
+      if (timeMs > beaconUntil) {
+        locatorBeacon.visible = false;
+      } else {
+        const pulse = 1 + 0.1 * Math.sin(timeMs * 0.006);
+        beaconRing.scale.setScalar(pulse);
+      }
+    }
     governor.observeFrame(timeMs);
     const tierStep = governor.update(timeMs);
     if (tierStep >= 0) {

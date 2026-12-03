@@ -1,8 +1,8 @@
 const STORAGE_KEY = 'sagarmatha_metaverse_v3';
 
-/** @returns {{ visitorName: string, stockMap: Record<string, number>, cartArr: Array<{id: string, vIdx: number, qty: number}> }} */
+/** @returns {{ visitorName: string, stockMap: Record<string, number>, cartArr: Array<{id: string, vIdx: number, qty: number}>, lang: string }} */
 function defaults() {
-  return { visitorName: '', stockMap: {}, cartArr: [] };
+  return { visitorName: '', stockMap: {}, cartArr: [], lang: 'both' };
 }
 
 /** @param {unknown} raw @returns {boolean} */
@@ -11,7 +11,8 @@ function isValidShape(raw) {
   const state = /** @type {Record<string, unknown>} */ (raw);
   return typeof state.visitorName === 'string'
     && typeof state.stockMap === 'object' && state.stockMap !== null
-    && Array.isArray(state.cartArr);
+    && Array.isArray(state.cartArr)
+    && (state.lang === undefined || typeof state.lang === 'string');
 }
 
 /**

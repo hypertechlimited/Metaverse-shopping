@@ -128,19 +128,24 @@ export function zoneOfSku(skuId) {
  * the extra facings (planogram-driven), one merged label-decal mesh over the
  * hero facings (1 draw call), and invisible raycast proxy boxes carrying
  * `userData.product` that cover each SKU's full facing block.
+/**
  * @param {THREE.Scene} scene
  * @param {THREE.WebGLRenderer} [renderer] optional; unit tests build without one
+ * @param {{ heroSkuIds?: ReadonlySet<string> }} [options] skus whose hero facing
+ *   is upgradeable to an authored glTF asset via `applyHeroAssets`
  * @returns {{
  *   zoneMeshes: THREE.Mesh[],
  *   proxies: THREE.Mesh[],
  *   facingMeshes: THREE.InstancedMesh[],
  *   decalMesh: THREE.Mesh,
  *   setStock: (stockMap: Record<string, number>) => void,
+ *   applyHeroAssets: (factory: import('./productAssets.js').AssetFactory) => { attached: string[], skipped: string[] },
  *   dispose: () => void,
  * }}
  */
-export function buildProducts(scene, renderer) {
+export function buildProducts(scene, renderer, options = {}) {
   const placements = productPlacements();
+  const heroSkuIds = options.heroSkuIds ?? new Set();
   const plans = planFor(CATALOG);
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -291,6 +296,63 @@ export function buildProducts(scene, renderer) {
   };
   rebuildDecals();
 
+  /** @type {Set<string>} */
+  const heroAttached = new Set();
+  /** @type {Map<string, THREE.BufferGeometry>} */
+  const heroGeometries = new Map();
+  const heroMesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+  heroMesh.name = 'products-hero-assets';
+  heroMesh.castShadow = true;
+  heroMesh.receiveShadow = true;
+  scene.add(heroMesh);
+
+  const rebuildHero = () => {
+    /** @type {THREE.BufferGeometry[]} */
+    const parts = [];
+    for (const placement of placements) {
+      if (!heroAttached.has(placement.id) || wasEmpty.has(placement.id)) continue;
+      const geometry = heroGeometries.get(placement.id);
+      if (geometry) parts.push(geometry);
+    }
+    heroMesh.visible = parts.length > 0;
+    const merged = parts.length > 0 ? mergeGeometries(parts) : new THREE.BufferGeometry();
+    heroMesh.geometry.dispose();
+    heroMesh.geometry = merged;
+  };
+
+  /**
+   * Swaps authored hero visuals over the procedural hero facings for the
+   * manifest SKUs the factory could load; SKUs without a loaded asset keep
+   * their procedural hero untouched. Sold-out SKUs stay suppressed.
+   * @param {import('./productAssets.js').AssetFactory} factory
+   * @returns {{ attached: string[], skipped: string[] }}
+   */
+  const applyHeroAssets = (factory) => {
+    /** @type {string[]} */
+    const attached = [];
+    /** @type {string[]} */
+    const skipped = [];
+    /** @type {Set<string>} */
+    const dirtyZonesNow = new Set();
+    for (const skuId of heroSkuIds) {
+      const source = factory.geometryOf(skuId);
+      const state = skuStates.get(skuId);
+      if (!source || !state) {
+        skipped.push(skuId);
+        continue;
+      }
+      const geometry = source.clone();
+      geometry.translate(state.x, state.y, state.z);
+      heroGeometries.set(skuId, geometry);
+      heroAttached.add(skuId);
+      dirtyZonesNow.add(state.zone);
+      attached.push(skuId);
+    }
+    for (const zone of dirtyZonesNow) rebuildZone(zone);
+    if (attached.length > 0) rebuildHero();
+    return { attached, skipped };
+  };
+
   /** @param {string} zone */
   const rebuildZone = (zone) => {
     const bucketEntry = zoneGeometries.get(zone);
@@ -301,7 +363,7 @@ export function buildProducts(scene, renderer) {
     const parts = [];
     for (const placement of placements) {
       if (placement.zone !== zone) continue;
-      if (wasEmpty.has(placement.id)) continue;
+      if (wasEmpty.has(placement.id) || heroAttached.has(placement.id)) continue;
       const state = skuStates.get(placement.id);
       if (!state) throw new Error(`missing sku state: ${placement.id}`);
       const built = buildShapeParts(state.shape, state.body, placement.accent);
@@ -372,8 +434,17 @@ export function buildProducts(scene, renderer) {
         entry.used = used;
       }
       for (const zone of dirtyZones) rebuildZone(zone);
-      if (dirtyZones.size > 0) rebuildDecals();
+      if (dirtyZones.size > 0) {
+        rebuildDecals();
+        let heroDirty = false;
+        for (const skuId of heroAttached) {
+          const state = skuStates.get(skuId);
+          if (state && dirtyZones.has(state.zone)) heroDirty = true;
+        }
+        if (heroDirty) rebuildHero();
+      }
     },
+    applyHeroAssets,
     dispose() {
       for (const mesh of zoneMeshes) {
         scene.remove(mesh);
@@ -389,6 +460,10 @@ export function buildProducts(scene, renderer) {
       decalMesh.geometry.dispose();
       decalMaterial.dispose();
       atlas.texture.dispose();
+      scene.remove(heroMesh);
+      heroMesh.geometry.dispose();
+      for (const geometry of heroGeometries.values()) geometry.dispose();
+      heroGeometries.clear();
       proxyGroup.remove(...proxies);
       proxyGeometry.dispose();
       proxyMaterial.dispose();
