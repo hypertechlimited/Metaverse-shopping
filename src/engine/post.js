@@ -6,6 +6,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 export const POST = {
   bloom: { strength: 0.32, radius: 0.5, threshold: 0.82 },
+  bloomByMood: /** @type {Record<'day' | 'dusk' | 'night', { strength: number, radius: number, threshold: number }>} */ ({
+    day: { strength: 0.32, radius: 0.5, threshold: 0.82 },
+    dusk: { strength: 0.42, radius: 0.5, threshold: 0.78 },
+    night: { strength: 0.55, radius: 0.45, threshold: 0.72 },
+  }),
   highTierEffectiveWidth: 1600,
 };
 
@@ -24,7 +29,7 @@ export function postTier(width, pixelRatio) {
  * @param {THREE.Scene} scene
  * @param {THREE.PerspectiveCamera} camera
  * @param {{ width: number, height: number, tier?: 'high' | 'low' }} spec
- * @returns {{ tier: 'high' | 'low', render: () => void, setSize: (width: number, height: number) => void, dispose: () => void } | null}
+ * @returns {{ tier: 'high' | 'low', render: () => void, setSize: (width: number, height: number) => void, setMoodBloom: (mood: 'day' | 'dusk' | 'night') => boolean, dispose: () => void } | null}
  */
 export function createPostChain(renderer, scene, camera, { width, height, tier }) {
   try {
@@ -50,6 +55,15 @@ export function createPostChain(renderer, scene, camera, { width, height, tier }
       },
       setSize(nextWidth, nextHeight) {
         composer.setSize(nextWidth, nextHeight);
+      },
+      setMoodBloom(mood) {
+        if (!bloom) return false;
+        const params = POST.bloomByMood[mood];
+        if (!params) return false;
+        bloom.strength = params.strength;
+        bloom.radius = params.radius;
+        bloom.threshold = params.threshold;
+        return true;
       },
       dispose() {
         if (bloom) bloom.dispose();

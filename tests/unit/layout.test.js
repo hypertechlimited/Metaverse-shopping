@@ -23,8 +23,8 @@ describe('layout spec parity', () => {
     expect(ENTER_POSITION).toEqual([6.8, 2.9, 7.6]);
   });
 
-  it('defines exactly seven camera presets with valid geometry', () => {
-    expect(CAMERA_PRESETS).toHaveLength(7);
+  it('defines exactly eight camera presets with valid geometry', () => {
+    expect(CAMERA_PRESETS).toHaveLength(8);
     for (const preset of CAMERA_PRESETS) {
       expect(preset.position).toHaveLength(3);
       expect(preset.lookAt).toHaveLength(3);
@@ -36,5 +36,14 @@ describe('layout spec parity', () => {
     const duskPresets = CAMERA_PRESETS.filter((preset) => preset.mood === 'dusk');
     expect(duskPresets).toHaveLength(1);
     expect(duskPresets[0].name).toBe('Dusk');
+  });
+
+  it('stages the night mood on exactly one facade-facing preset', () => {
+    const nightPresets = CAMERA_PRESETS.filter((preset) => preset.mood === 'night');
+    expect(nightPresets).toHaveLength(1);
+    expect(nightPresets[0].name).toBe('Night');
+    const [lookX, , lookZ] = nightPresets[0].lookAt;
+    expect(lookX).toBeLessThan(0);
+    expect(lookZ).toBeLessThan(0);
   });
 });

@@ -93,7 +93,7 @@ export const NPC_PATHS = {
   'sathi-bhai': { from: [3.6, -5], to: [3.6, 5], period: 18, phase: 0.65 },
 };
 
-/** @typedef {'day' | 'dusk'} MoodName */
+/** @typedef {'day' | 'dusk' | 'night'} MoodName */
 
 /** @type {Array<{ name: string, position: [number, number, number], lookAt: [number, number, number], mood?: MoodName }>} */
 export const CAMERA_PRESETS = [
@@ -104,4 +104,5 @@ export const CAMERA_PRESETS = [
   { name: 'Corner', position: [3.4, 1.6, 3.4], lookAt: [1.3, 1.0, 1.3] },
   { name: 'Overview', position: [7.4, 4.6, 7.4], lookAt: [0, 0.8, 0] },
   { name: 'Dusk', position: [-8.2, 2.1, 8.2], lookAt: [0, 1.4, 0], mood: 'dusk' },
+  { name: 'Night', position: [10.5, 2.6, 10.5], lookAt: [-2, 1.6, -4], mood: 'night' },
 ];

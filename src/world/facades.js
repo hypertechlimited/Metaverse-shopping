@@ -4,6 +4,29 @@ import { makeArt, makeBump, makeTexture, drawZinc, drawPlaster } from './art.js'
 
 /** @typedef {'north' | 'south' | 'east' | 'west'} FacadeFacing */
 
+export const LIT_WINDOWS = {
+  litRate: 0.4,
+  coolRate: 0.25,
+  warm: /** @type {[number, number, number]} */ ([1.7, 1.15, 0.6]),
+  cool: /** @type {[number, number, number]} */ ([0.7, 0.95, 1.6]),
+  paneInset: 0.78,
+  paneProud: 0.06,
+  paneThickness: 0.02,
+  tvBlockSeed: 9.11,
+};
+export const TV_FLICKER = { min: 0.55, max: 1.0 };
+
+/** Layered-sine TV glow multiplier in TV_FLICKER_RANGE. @param {number} t @returns {number} */
+export function tvFlicker(t) {
+  const wave = 0.5 + 0.28 * Math.sin(t * 9.7) + 0.14 * Math.sin(t * 23.3 + 1.7) + 0.08 * Math.sin(t * 41.9 + 0.6);
+  return TV_FLICKER.min + (TV_FLICKER.max - TV_FLICKER.min) * Math.min(1, Math.max(0, wave));
+}
+
+/** @param {number} seed @returns {number} deterministic hash in [0, 1) */
+function hash01(seed) {
+  return Math.abs(Math.sin(seed) * 43758.5453) % 1;
+}
+
 /** @type {{ plaster: { size: number }, blocks: Array<{ name: string, x: number, z: number, width: number, depth: number, height: number, facing: FacadeFacing }>, window: { width: number, height: number, depth: number, cols: number, rows: number, baseY: number, rowStep: number, margin: number }, grounding: number, roof: { overhang: number, thickness: number, textureSize: number, textureRepeat: number }, colors: { plaster: number, plasterAlt: number, plasterC: number, window: number, roofTint: number } }} */
 export const FACADES = {
   plaster: { size: 256 },
@@ -33,13 +56,13 @@ export function facadesLayout() {
 }
 
 /**
- * Window grid on the street-facing side of one mass, proud of the wall by 0.02.
- * @param {{ x: number, z: number, width: number, depth: number, height: number, facing: 'north' | 'south' | 'east' | 'west' }} block
- * @returns {THREE.BufferGeometry[]}
+ * Window centers on the street-facing side of one mass, each proud of the wall by 0.02.
+ * @param {{ name: string, x: number, z: number, width: number, depth: number, height: number, facing: FacadeFacing }} block
+ * @returns {Array<{ row: number, col: number, x: number, y: number, z: number, horizontal: boolean, normal: number }>}
  */
-function windowBoxes(block) {
+function windowSpans(block) {
   const spec = FACADES.window;
-  const parts = [];
+  const spans = [];
   const spanSize = block.facing === 'south' || block.facing === 'north' ? block.width : block.depth;
   const usable = spanSize - spec.margin * 2;
   const step = usable / spec.cols;
@@ -54,22 +77,41 @@ function windowBoxes(block) {
   const normal = block.facing === 'south' || block.facing === 'east' ? 1 : -1;
   for (let row = 0; row < spec.rows; row++) {
     for (let col = 0; col < spec.cols; col++) {
-      const part = new THREE.BoxGeometry(
-        block.facing === 'south' || block.facing === 'north' ? spec.width : spec.depth,
-        spec.height,
-        block.facing === 'south' || block.facing === 'north' ? spec.depth : spec.width,
-      );
       const along = alongCenter - usable / 2 + step * (col + 0.5);
       const y = spec.baseY + row * spec.rowStep + spec.height / 2;
       if (block.facing === 'south' || block.facing === 'north') {
-        part.translate(along, y, wall + normal * 0.02);
+        spans.push({ row, col, x: along, y, z: wall + normal * 0.02, horizontal: true, normal });
       } else {
-        part.translate(wall + normal * 0.02, y, along);
+        spans.push({ row, col, x: wall + normal * 0.02, y, z: along, horizontal: false, normal });
       }
-      parts.push(part);
     }
   }
-  return parts;
+  return spans;
+}
+
+/**
+ * Deterministic lit-pane plan: a seeded subset of every facade's window grid,
+ * each pane warm tungsten or cool TV-blue. Pure — same seed table, same plan.
+ * @returns {Array<{ block: string, row: number, col: number, tone: 'warm' | 'cool', tv: boolean, x: number, y: number, z: number, horizontal: boolean, normal: number }>}
+ */
+export function litWindowPlan() {
+  const layout = facadesLayout();
+  const tvBlock = Math.floor(hash01(LIT_WINDOWS.tvBlockSeed) * layout.length) % layout.length;
+  /** @type {Array<{ block: string, row: number, col: number, tone: 'warm' | 'cool', tv: boolean, x: number, y: number, z: number, horizontal: boolean, normal: number }>} */
+  const panes = [];
+  for (let b = 0; b < layout.length; b++) {
+    for (const span of windowSpans(layout[b])) {
+      if (hash01(b * 7.31 + span.row * 3.7 + span.col * 11.9 + 1.3) >= LIT_WINDOWS.litRate) continue;
+      const tone = hash01(b * 13.7 + span.row * 9.1 + span.col * 5.3 + 2.9) < LIT_WINDOWS.coolRate ? 'cool' : 'warm';
+      panes.push({ block: layout[b].name, row: span.row, col: span.col, tone, tv: false, x: span.x, y: span.y, z: span.z, horizontal: span.horizontal, normal: span.normal });
+    }
+  }
+  const tvPane = panes.find((pane) => pane.block === layout[tvBlock].name);
+  if (tvPane) {
+    tvPane.tv = true;
+    tvPane.tone = 'cool';
+  }
+  return panes;
 }
 
 /** @param {THREE.BufferGeometry[]} parts @returns {THREE.BufferGeometry} */
@@ -81,10 +123,13 @@ function mergedOrThrow(parts) {
 
 /**
  * Galli depth stage: neighbor masses, recessed windows, zinc roofs.
- * Bodies merged (vertex-color tones), windows merged, roofs merged — 3 draw calls.
- * @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer @returns {{ drawCallBudget: number }}
+ * Bodies merged (vertex-color tones), windows merged, roofs merged,
+ * lit panes merged (HDR vertex colors feed the bloom threshold) — 5 draw calls.
+ * @param {THREE.Scene} scene @param {THREE.WebGLRenderer} renderer @param {{ reducedMotion?: boolean }} [options]
+ * @returns {{ drawCallBudget: number, update: (t: number) => void }}
  */
-export function buildFacades(scene, renderer) {
+export function buildFacades(scene, renderer, options = {}) {
+  const reducedMotion = options.reducedMotion === true;
   const layout = facadesLayout();
   const toneA = new THREE.Color(FACADES.colors.plaster);
   const toneB = new THREE.Color(FACADES.colors.plasterAlt);
@@ -108,7 +153,16 @@ export function buildFacades(scene, renderer) {
     }
     body.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     bodyParts.push(body);
-    windowParts.push(...windowBoxes(block));
+    for (const span of windowSpans(block)) {
+      const spec = FACADES.window;
+      const part = new THREE.BoxGeometry(
+        span.horizontal ? spec.width : spec.depth,
+        spec.height,
+        span.horizontal ? spec.depth : spec.width,
+      );
+      part.translate(span.x, span.y, span.z);
+      windowParts.push(part);
+    }
     const roof = new THREE.BoxGeometry(
       block.width + FACADES.roof.overhang * 2,
       FACADES.roof.thickness,
@@ -143,5 +197,50 @@ export function buildFacades(scene, renderer) {
   const roofs = new THREE.Mesh(mergedOrThrow(roofParts), roofMaterial);
   scene.add(bodies, windows, roofs);
 
-  return { drawCallBudget: 3 };
+  const plan = litWindowPlan();
+  const litParts = [];
+  const tvParts = [];
+  for (const pane of plan) {
+    const spec = FACADES.window;
+    const part = new THREE.BoxGeometry(
+      pane.horizontal ? spec.width * LIT_WINDOWS.paneInset : LIT_WINDOWS.paneThickness,
+      spec.height * LIT_WINDOWS.paneInset,
+      pane.horizontal ? LIT_WINDOWS.paneThickness : spec.width * LIT_WINDOWS.paneInset,
+    );
+    part.translate(
+      pane.horizontal ? pane.x : pane.x + pane.normal * LIT_WINDOWS.paneProud,
+      pane.y,
+      pane.horizontal ? pane.z + pane.normal * LIT_WINDOWS.paneProud : pane.z,
+    );
+    const tone = pane.tone === 'cool' ? LIT_WINDOWS.cool : LIT_WINDOWS.warm;
+    const vertexColors = new Float32Array(part.attributes.position.count * 3);
+    for (let i = 0; i < part.attributes.position.count; i++) {
+      vertexColors[i * 3] = tone[0];
+      vertexColors[i * 3 + 1] = tone[1];
+      vertexColors[i * 3 + 2] = tone[2];
+    }
+    part.setAttribute('color', new THREE.BufferAttribute(vertexColors, 3));
+    if (pane.tv) tvParts.push(part);
+    else litParts.push(part);
+  }
+  const litMaterial = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const litMesh = new THREE.Mesh(mergedOrThrow(litParts), litMaterial);
+  litMesh.name = 'facade-lit-windows';
+  scene.add(litMesh);
+  const tvColor = new THREE.Color(...LIT_WINDOWS.cool);
+  const tvMaterial = new THREE.MeshBasicMaterial({ color: tvColor.clone() });
+  const tvMesh = tvParts.length ? new THREE.Mesh(mergedOrThrow(tvParts), tvMaterial) : null;
+  if (tvMesh) {
+    tvMesh.name = 'facade-tv-window';
+    scene.add(tvMesh);
+  }
+
+  return {
+    drawCallBudget: 5,
+    update(t) {
+      if (!tvMesh) return;
+      const flicker = reducedMotion ? TV_FLICKER.max : tvFlicker(t);
+      tvMaterial.color.setRGB(tvColor.r * flicker, tvColor.g * flicker, tvColor.b * flicker);
+    },
+  };
 }
