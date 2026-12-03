@@ -1,4 +1,4 @@
-# M12 Execution Plan — Night Galli: Living Neighbor Environment
+# M14 Execution Plan — Night Galli: Living Neighbor Environment
 
 Status: **binding plan** (pre-implementation). Design input: `docs/PREMIUM-PASS.md` (facades stage R2, IBL grade R5) and `docs/RETAIL-DESIGN.md` (galli as the protagonist, not a backdrop).
 Sequencing: after M11 (clean milestone on `main`); first milestone to treat the **street at night** as a first-class view, not a lighting afterthought.
@@ -25,7 +25,7 @@ Add a third mood `night` — starry valley sky, moon key light, deep-indigo fog 
 - `world/atmosphere.js` — one tungsten interior point light (intensity 9, distance 9) + dust motes; `world/culture.js` — diyo with layered-sine flicker mutating `light.intensity` and flame material per frame (the sanctioned animated-light precedent; zero allocation in the loop).
 - `engine/post.js` — bloom only on the high tier (strength 0.32 / radius 0.5 / threshold 0.82), **mood-unaware**; the low tier (CI SwiftShader, small phones) has no bloom, so night must read through emissive color alone, never through glow.
 - Budgets: `tests/golden/perf.spec.js` pins `DRAW_CALL_BUDGET = 90` (ledger 74 @ DPR-1 low tier → headroom 16); payload wire model 518 KB; `AGENTS.md` hard rules bind (layout is the single geometry truth, no comments, no render-loop allocation, dispose everything).
-- **Doc drift found:** `docs/TESTING.md` §Layer 4 still says "budget ≤ 80" while the test pins 90 — correct the doc inside M12 (one line, no behavior change).
+- **Doc drift found:** `docs/TESTING.md` §Layer 4 still says "budget ≤ 80" while the test pins 90 — correct the doc inside M14 (one line, no behavior change).
 
 ## 4. Design decisions (binding)
 
