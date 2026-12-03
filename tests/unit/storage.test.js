@@ -17,25 +17,25 @@ function memoryBackend(initial = {}) {
 describe('storage resilience', () => {
   it('returns defaults for missing data', () => {
     const { load } = createStorage(memoryBackend());
-    expect(load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [] });
+    expect(load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [], lang: 'both' });
   });
 
   it('returns defaults for corrupt JSON without throwing', () => {
     const backend = memoryBackend({ sagarmatha_metaverse_v3: '{not json!!' });
     const { load } = createStorage(backend);
-    expect(load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [] });
+    expect(load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [], lang: 'both' });
   });
 
   it('returns defaults when the shape is wrong', () => {
     const backend = memoryBackend({ sagarmatha_metaverse_v3: '{"visitorName": 42}' });
     const { load } = createStorage(backend);
-    expect(load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [] });
+    expect(load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [], lang: 'both' });
   });
 
   it('round-trips a valid state', () => {
     const backend = memoryBackend();
     const store = createStorage(backend);
-    const state = { visitorName: 'Aarav', stockMap: { rice: 24 }, cartArr: [{ id: 'rice', vIdx: 2, qty: 1 }] };
+    const state = { visitorName: 'Aarav', stockMap: { rice: 24 }, cartArr: [{ id: 'rice', vIdx: 2, qty: 1 }], lang: 'en' };
     expect(store.save(state)).toBe(true);
     expect(store.load()).toEqual(state);
   });
@@ -50,13 +50,13 @@ describe('storage resilience', () => {
       length: 0,
     });
     const store = createStorage(throwing);
-    expect(store.load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [] });
+    expect(store.load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [], lang: 'both' });
     expect(store.save({ visitorName: 'x', stockMap: {}, cartArr: [] })).toBe(false);
   });
 
   it('with no backend, load gives defaults and save reports failure', () => {
     const store = createStorage(null);
-    expect(store.load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [] });
-    expect(store.save({ visitorName: '', stockMap: {}, cartArr: [] })).toBe(false);
+    expect(store.load()).toEqual({ visitorName: '', stockMap: {}, cartArr: [], lang: 'both' });
+    expect(store.save({ visitorName: '', stockMap: {}, cartArr: [], lang: 'both' })).toBe(false);
   });
 });
